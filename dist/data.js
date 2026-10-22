@@ -1,4 +1,5 @@
 import { gates, dorms } from './map-data.js';
+import { entranceEvidence } from './entrances.js';
 export const categories = {
   all:{name:'全部',color:'#1c6252'},
   gate:{name:'校门入口',color:'#247653'},
@@ -66,6 +67,7 @@ for (const p of places) {
 places.splice(places.findIndex(p=>p.id==='gate'),1,...gates);
 places.push(...dorms);
 for (const p of places) {
+ if (entranceEvidence[p.id]) { p.entry=entranceEvidence[p.id]; p.tip=p.entry.availability; }
  p.entry ||= {status:'unverified',text:p.kind==='region'?'选择具体楼栋查看':'楼门位置待核实'};
  if (['teach-10','library','gate'].includes(p.id)) p.photo='./assets/'+p.id+'-reference.jpg';
 }
