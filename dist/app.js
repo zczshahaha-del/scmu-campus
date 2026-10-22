@@ -131,14 +131,15 @@ function focusPlace(p,zoom){
  flyTo(target,zoom,isTop?topOffset():null);
 }
 function clearRoute(){
- stage.classList.remove('has-route');$('detail').classList.remove('routing');routeData=null;if(routeGroup){scene.remove(routeGroup);routeGroup.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});routeGroup=null;}
+ stage.classList.remove('has-route');$('detail').classList.remove('routing');routeData=null;
+ if(sceneReady&&selectedId){selectionRing.visible=true;selectionBeacon.visible=mapMode==='3d'&&!['region','garden'].includes(byId.get(selectedId)?.kind);}if(routeGroup){scene.remove(routeGroup);routeGroup.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});routeGroup=null;}
  $('route-start-pin').hidden=true;$('route-end-pin').hidden=true;$('route-step-pin').hidden=true;const r=$('route-result');if(r)r.hidden=true;$('route-banner').hidden=true;updateMiniMap();
 }
 function showRoute(p){
  if(routeStart===p.id){showToast('起点和终点相同，请选择另一个地点。');openPlanner({end:p.id,role:'start'});return;}
  clearRoute();const start=byId.get(routeStart);routeData=findReferenceRoute(start,p);
  if(!routeData){showToast('这段道路尚未连通，请用原图核对。');return;}
- routeStepIndex=0;routeGroup=new THREE.Group();scene.add(routeGroup);
+ routeStepIndex=0;selectionRing.visible=false;selectionBeacon.visible=false;routeGroup=new THREE.Group();scene.add(routeGroup);
  const pts=routeData.points.map(([x,z])=>point(x,z,1.3));
  const addRouteLine=line=>{if(line.length<2)return;const curve=new THREE.CatmullRomCurve3(line,false,'catmullrom',0);const tube=new THREE.Mesh(new THREE.TubeGeometry(curve,Math.max(16,line.length*8),1.05,5,false),new THREE.MeshBasicMaterial({color:'#e95d36',depthTest:false}));tube.renderOrder=20;routeGroup.add(tube);};
  addRouteLine(pts.slice(routeData.roadStartIndex,routeData.roadEndIndex+1));
@@ -440,7 +441,7 @@ function setMapMode(mode,animate=true){
  for(const child of scene.children){if(child===originalMap||child===routeGroup||child===selectionRing||child===selectionBeacon||child.isLight)continue;child.visible=mode!=='original';}
  if(originalMap)originalMap.visible=mode==='original';
  for(const g of groups.values())g.scale.y=mode==='plan'?.015:1;
- selectionBeacon.visible=!!selectedId&&mode==='3d';controls.enableRotate=mode==='3d';
+ selectionBeacon.visible=!!selectedId&&!routeData&&mode==='3d';controls.enableRotate=mode==='3d';
  $('view-state').textContent=mode==='3d'?'3D 看建筑':mode==='plan'?'平面认路':'学校原图对照';
  $('original-note').hidden=mode!=='original';
  if(animate)flyTo(controls.target,camera.zoom,isTop?topOffset():defaultOffset());
