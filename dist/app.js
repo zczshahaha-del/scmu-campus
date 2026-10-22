@@ -1,6 +1,8 @@
 import * as THREE from './assets/three.module.js';
 import { OrbitControls } from './assets/OrbitControls.js';
-import { places, categories, tour } from './data.js';
+import { places, categories, tour, matchesQuery } from './data.js';
+import { roads, gates, buildingParts, nearRoad, segmentProjection } from './map-data.js';
+import { findReferenceRoute } from './routing.js';
 
 const $ = id => document.getElementById(id);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -10,11 +12,14 @@ let activeCategory='all', searchQuery='', selectedId=null, sceneReady=false;
 let tourIndex=-1, tourTimer=null, tourPaused=false, toastTimer=null;
 let renderer, scene, camera, controls, animation=null, selectionRing, selectionBeacon;
 let lastFrame=0, frameCount=0, isTop=false, pointerStart=null, lastViewSize={w:0,h:0};
+let mapMode='3d', routeGroup, routeData=null, routeStart='gate', originalMap, worldGroup;
+const roadLabelNodes=new Map();
 const groups=new Map(), pickables=[], labelNodes=new Map(), occupied=[], waterWaves=[];
 const up=new THREE.Vector3(0,1,0), raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
 const sceneEl=$('scene'), stage=$('map-stage');
 
 const icons={
+  gate:'<path d="M3 21V7h18v14M2 7l10-4 10 4M7 21V11h10v10M4 11h3m10 0h3"/>',
   study:'<path d="M4 20V6l8-3 8 3v14H4ZM9 20v-5h6v5M8 8h1m6 0h1M8 11h1m6 0h1"/>',
   life:'<path d="M4 21V3h16v18H4ZM8 7h1m6 0h1M8 11h1m6 0h1M8 15h1m6 0h1M10 21v-3h4v3"/>',
   food:'<path d="M6 3v7m-3-7v5a3 3 0 0 0 6 0V3M6 11v10M18 3c-3 0-4 8-2 9h3M19 3v18"/>',
@@ -24,7 +29,7 @@ const icons={
 };
 const icon=cat=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[cat]+'</svg>';
 
-function filteredPlaces(){return places.filter(p=>(activeCategory==='all'||p.cat===activeCategory)&&(!searchQuery||[p.name,p.short,p.zone,categories[p.cat].name,...p.tags].join(' ').toLowerCase().includes(searchQuery)));}
+function filteredPlaces(){return places.filter(p=>(activeCategory==='all'||p.cat===activeCategory)&&matchesQuery(p,searchQuery));}
 function renderFilters(){
   $('filters').replaceChildren();
   for(const [id,cat] of Object.entries(categories)){
@@ -43,31 +48,78 @@ function renderList(){
     b.innerHTML='<span class="place-icon">'+icon(p.cat)+'</span><span class="place-copy"><strong>'+p.name+'</strong><small>'+p.zone+'</small></span><span class="arrow" aria-hidden="true">↗</span>';
     b.onclick=()=>selectPlace(p.id);$('place-list').append(b);
   }
-  if(sceneReady){const matches=new Set(items.map(p=>p.id));for(const [id,g]of groups){g.userData.matches=matches.has(id);g.traverse(o=>{if(o.isMesh&&o.userData.roof){o.material.opacity=matches.has(id)?1:.35;o.material.transparent=!matches.has(id);}});}updateLabels();}
+  if(sceneReady){const matches=new Set(items.map(p=>p.id));for(const [id,g]of groups){g.userData.matches=matches.has(id);g.traverse(o=>{if(o.isMesh&&o.userData.roof){o.material.opacity=1;o.material.transparent=false;}});}updateLabels();}
 }
 function showToast(text){clearTimeout(toastTimer);$('toast').textContent=text;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,3200);}
+function nearbyRoad(p){
+ let best=null;for(const r of roads.filter(r=>!r.external&&!r.unnamed))for(let i=1;i<r.p.length;i++){const d=segmentProjection([p.x,p.z],r.p[i-1],r.p[i]).distance;if(!best||d<best.d)best={name:r.name,d};}return best?.name||'校内通道';
+}
 function renderDetail(p){
-  const d=$('detail');d.style.setProperty('--cat',categories[p.cat].color);d.hidden=false;
-  d.innerHTML='<div class="detail-top"><span class="detail-kind"><i></i>'+categories[p.cat].name+'</span><button class="detail-close" id="close-detail" aria-label="关闭建筑介绍">×</button></div><h2>'+p.name+'</h2><div class="detail-zone">'+p.zone+'</div><p>'+p.brief+'</p><div class="detail-tags">'+p.tags.map(t=>'<span>'+t+'</span>').join('')+'</div><p class="detail-tip">'+p.tip+'</p>'+(p.link?'<a class="detail-link" href="'+p.link+'" target="_blank" rel="noopener noreferrer">查看图书馆官网 ↗</a>':'');
-  $('close-detail').onclick=clearSelection;
+ const d=$('detail');d.classList.remove('routing','expanded');d.style.setProperty('--cat',categories[p.cat].color);d.hidden=false;
+ const isGate=p.cat==='gate',region=p.kind==='region';
+ d.innerHTML=`<div class="detail-top"><span class="detail-kind">${categories[p.cat].name}</span><button class="detail-expand" id="expand-detail" aria-expanded="false">展开</button><button class="detail-close" id="close-detail" aria-label="关闭地点详情">×</button></div><h2>${p.name}</h2><div class="detail-zone">${p.zone} · ${nearbyRoad(p)}附近</div>${p.photo?`<details class="reference-block" ${isMobile()?'':'open'}><summary>实景外观参考</summary><a class="reference-photo" href="https://wfw.scuec.edu.cn/xyvr/" target="_blank" rel="noopener noreferrer"><img src="${p.photo}" alt="学校官方全景中的${p.name}外观参考"><span>校方实景资料图 ↗</span></a></details>`:''}<div class="entry-note ${isGate?'confirmed':''}"><span>${isGate?'↳':'◉'}</span><div><strong>${p.entry.text}</strong><small>${isGate?'可选作认路起点；开放情况看现场通知。':'路线只到楼旁道路，请到现场核对门牌和入口。'}</small></div></div><div class="detail-actions"><button id="focus-close">放大看周边</button><button id="compare-place">原图核对</button></div>${!isGate&&!region?`<div class="route-form"><label for="route-start">从哪个校门出发</label><div><select id="route-start">${gates.map(g=>`<option value="${g.id}" ${g.id===routeStart?'selected':''}>${g.name}</option>`).join('')}</select><button id="show-route">查看认路路线</button></div></div>`:isGate?'<button class="set-start" id="set-start">设为认路起点</button>':'<p class="detail-description">放大或搜索“南5栋”“北3栋”，选择具体宿舍。</p>'}<div id="route-result" hidden></div><details class="more-info"><summary>地点介绍与使用提示</summary><p>${p.brief}</p><p>${p.tip}</p></details>`;
+ $('close-detail').onclick=clearSelection;$('expand-detail').onclick=()=>{const expanded=d.classList.toggle('expanded');$('expand-detail').textContent=expanded?'收起':'展开';$('expand-detail').setAttribute('aria-expanded',String(expanded));};
+ $('focus-close').disabled=!sceneReady;$('compare-place').disabled=!sceneReady;if($('show-route'))$('show-route').disabled=!sceneReady;
+ $('focus-close').onclick=()=>focusPlace(p,Math.max(camera.zoom,6));
+ $('compare-place').onclick=()=>{setMapMode('original');focusPlace(p,Math.max(camera.zoom,4));};
+ if($('show-route'))$('show-route').onclick=()=>{routeStart=$('route-start').value;showRoute(p);};
+ if($('set-start'))$('set-start').onclick=()=>{routeStart=p.id;showToast('已设为起点：'+p.name+'。接着选择目的楼栋。');};
+ stage.classList.add('has-detail');
+}
+function focusPlace(p,zoom){
+ const target=point(p.x,p.z,mapMode==='3d'?Math.min(p.h*.25,12):0);
+ if(!isMobile()){const right=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);target.addScaledVector(right,110*(camera.right-camera.left)/sceneEl.clientWidth/zoom);}
+ else {const forward=camera.position.clone().sub(controls.target).setY(0).normalize();target.addScaledVector(forward,35/zoom);}
+ flyTo(target,zoom,isTop?topOffset():null);
+}
+function clearRoute(){
+ stage.classList.remove('has-route');$('detail').classList.remove('routing');routeData=null;if(routeGroup){scene.remove(routeGroup);routeGroup.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});routeGroup=null;}
+ $('route-start-pin').hidden=true;const r=$('route-result');if(r)r.hidden=true;$('route-banner').hidden=true;updateMiniMap();
+}
+function showRoute(p){
+ clearRoute();const start=byId.get(routeStart);routeData=findReferenceRoute(start,p);
+ if(!routeData){showToast('这段道路尚未连通，请用原图核对。');return;}
+ routeGroup=new THREE.Group();scene.add(routeGroup);
+ const pts=routeData.points.map(([x,z])=>point(x,z,1.3));
+ const curve=new THREE.CatmullRomCurve3(pts,false,'catmullrom',0);
+ const tube=new THREE.Mesh(new THREE.TubeGeometry(curve,Math.max(16,pts.length*8),1.05,5,false),new THREE.MeshBasicMaterial({color:'#e95d36',depthTest:false}));tube.renderOrder=20;routeGroup.add(tube);
+ for(const [index,pos]of [[0,pts[0]],[1,pts.at(-1)]]){const pin=new THREE.Mesh(new THREE.CylinderGeometry(index?2.2:2.6,index?2.2:2.6,.8,24),new THREE.MeshBasicMaterial({color:index?'#e95d36':'#176d54',depthTest:false}));pin.position.copy(pos);pin.renderOrder=21;routeGroup.add(pin);}
+ stage.classList.add('has-route');$('detail').classList.add('routing');const result=$('route-result');result.hidden=false;result.innerHTML=`<div class="route-title">${start.name} → ${p.short||p.name}<button id="clear-route" aria-label="清除认路路线">×</button></div><ol>${routeData.steps.map(t=>`<li>${t}</li>`).join('')}<li><strong>${p.short||p.name}附近道路</strong></li></ol><p>沿公开图道路绘制的参考路线，未核实实时通行。终点为楼旁道路，请现场核对门牌和入口。</p><button id="route-overview">看整条路线</button>`;
+ $('clear-route').onclick=clearRoute;$('route-overview').onclick=fitRoute;
+ $('route-start-pin').hidden=false;$('route-start-pin').textContent='起点：'+(start.id==='gate'?'正门':start.name);
+ $('route-banner').hidden=false;$('route-banner').textContent='橙色线：校门到楼旁道路 · 入口请现场核对';
+ $('detail').scrollTop=0;fitRoute();updateMiniMap();
+}
+function fitRoute(){
+ if(!routeData)return;setMapMode('plan',false);
+ const xs=routeData.points.map(p=>p[0]),zs=routeData.points.map(p=>p[1]);const center=point((Math.min(...xs)+Math.max(...xs))/2,(Math.min(...zs)+Math.max(...zs))/2);
+ const planCamera=camera.clone();planCamera.position.copy(center.clone().add(topOffset()));planCamera.lookAt(center);planCamera.updateMatrixWorld();
+ const right=new THREE.Vector3().setFromMatrixColumn(planCamera.matrixWorld,0).setY(0).normalize(),screenUp=new THREE.Vector3().setFromMatrixColumn(planCamera.matrixWorld,1).setY(0).normalize();
+ const ps=routeData.points.map(p=>point(...p)),rs=ps.map(p=>p.dot(right)),us=ps.map(p=>p.dot(screenUp));
+ const w=sceneEl.clientWidth,h=sceneEl.clientHeight,mobile=isMobile(),detailHeight=$('detail').getBoundingClientRect().height;
+ const rect=mobile?{left:30,right:w-66,top:114,bottom:Math.max(314,h-detailHeight-122)}:{left:40,right:w-401,top:108,bottom:h-105};
+ const zw=(camera.right-camera.left)*(rect.right-rect.left)/w/(Math.max(...rs)-Math.min(...rs)+32),zh=(camera.top-camera.bottom)*(rect.bottom-rect.top)/h/(Math.max(...us)-Math.min(...us)+32);
+ const zoom=THREE.MathUtils.clamp(Math.min(zw,zh),.7,8),k=w/(camera.right-camera.left)*zoom;
+ center.addScaledVector(right,-((rect.left+rect.right)/2-w/2)/k);center.addScaledVector(screenUp,((rect.top+rect.bottom)/2-h/2)/k);
+ flyTo(center,zoom,topOffset());
 }
 function selectPlace(id,{fromTour=false,move=true}={}){
   const p=byId.get(id);if(!p)return;
   if(!fromTour&&tourIndex>=0)stopTour(false);
-  selectedId=id;renderDetail(p);setMobileMenu(false);
+  clearRoute();selectedId=id;renderDetail(p);setMobileMenu(false);
   document.querySelectorAll('.place-item').forEach(el=>{const on=el.dataset.place===id;el.classList.toggle('selected',on);el.setAttribute('aria-pressed',String(on));});
   if(sceneReady){
     controls.autoRotate=false;syncRotateButton();
     const target=point(p.x,p.z,Math.min(p.h*.35,15));
-    const big=['dorm-north','dorm-south','garden'].includes(p.kind);
-    if(move)flyTo(target,big?1.65:p.kind==='library'?2.65:2.5,isTop?topOffset():null);
+    const big=['region','garden'].includes(p.kind);
+    if(move)focusPlace(p,big?2:p.cat==='gate'?4:p.kind==='library'?3.4:4.5);
     const r=Math.max(p.w,p.d)*.4*.58;
     selectionRing.position.copy(point(p.x,p.z,.85));selectionRing.scale.set(r,r,r);selectionRing.visible=true;
-    selectionBeacon.position.copy(point(p.x,p.z,p.h+8));selectionBeacon.visible=p.kind!=='garden';
+    selectionBeacon.position.copy(point(p.x,p.z,p.h+8));selectionBeacon.visible=mapMode==='3d'&&!['garden','region'].includes(p.kind);
     updateLabels();
   }
 }
-function clearSelection(){selectedId=null;$('detail').hidden=true;if(sceneReady){selectionRing.visible=false;selectionBeacon.visible=false;}document.querySelectorAll('.place-item').forEach(el=>{el.classList.remove('selected');el.setAttribute('aria-pressed','false');});updateLabels();}
+function clearSelection(){clearRoute();stage.classList.remove('has-detail');selectedId=null;$('detail').hidden=true;if(sceneReady){selectionRing.visible=false;selectionBeacon.visible=false;}document.querySelectorAll('.place-item').forEach(el=>{el.classList.remove('selected');el.setAttribute('aria-pressed','false');});updateLabels();}
 function setMobileMenu(open){$('sidebar').classList.toggle('open',open);$('mobile-menu').setAttribute('aria-expanded',String(open));$('mobile-menu').textContent=open?'关闭 ×':'☷ 查找地点';}
 function openSources(){if(!$('sources-dialog').open)$('sources-dialog').showModal();}
 $('search').addEventListener('input',e=>{searchQuery=e.target.value.trim().toLowerCase();renderList();});
@@ -75,7 +127,7 @@ $('sources-button').onclick=openSources;$('close-sources').onclick=()=>$('source
 $('sources-dialog').addEventListener('click',e=>{if(e.target===$('sources-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}});
 $('mobile-menu').onclick=()=>setMobileMenu(!$('sidebar').classList.contains('open'));
 $('error-map').onclick=openSources;$('retry-button').onclick=()=>location.reload();
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){setMobileMenu(false);if(tourIndex>=0)stopTour();else clearSelection();}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.body.classList.contains('map-fullscreen')){document.body.classList.remove('map-fullscreen');$('fullscreen').setAttribute('aria-pressed','false');$('fullscreen').textContent='全屏看图';resize();}setMobileMenu(false);if(tourIndex>=0)stopTour();else clearSelection();}});
 renderFilters();renderList();
 
 function scheduleTour(){clearTimeout(tourTimer);if(tourIndex>=0&&!tourPaused&&!document.hidden)tourTimer=setTimeout(()=>{if(tourIndex<tour.length-1)goTour(tourIndex+1);else{stopTour();showToast('导览结束，开始自由探索吧。');}},8500);}
@@ -97,7 +149,7 @@ const cache=new Map();
 function material(color,opts={}){const key=color+JSON.stringify(opts);if(!cache.has(key))cache.set(key,new THREE.MeshStandardMaterial({color,roughness:.85,...opts}));return cache.get(key);}
 function box(parent,w,h,d,x=0,y=0,z=0,mat){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);mesh.position.set(x,y+h/2,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;}
 function shapeMesh(coords,y,depth,mat){const s=new THREE.Shape();coords.forEach(([x,z],i)=>{const p=point(x,z);i?s.lineTo(p.x,-p.z):s.moveTo(p.x,-p.z);});s.closePath();const g=depth?new THREE.ExtrudeGeometry(s,{depth,bevelEnabled:false}):new THREE.ShapeGeometry(s);g.rotateX(-Math.PI/2);const m=new THREE.Mesh(g,mat);m.position.y=y;m.receiveShadow=true;if(depth)m.castShadow=true;scene.add(m);return m;}
-function pathLine(coords,width,color,y=.35){const mat=material(color);for(let i=1;i<coords.length;i++){const a=point(...coords[i-1],y),b=point(...coords[i],y),v=b.clone().sub(a);const m=box(scene,width,.12,v.length(),(a.x+b.x)/2,y,(a.z+b.z)/2,mat);m.rotation.y=Math.atan2(v.x,v.z);m.castShadow=false;const c=new THREE.Mesh(new THREE.CylinderGeometry(width/2,width/2,.13,10),mat);c.position.copy(a);scene.add(c);}}
+function pathLine(coords,width,color,y=.35){const mat=new THREE.MeshBasicMaterial({color,toneMapped:false});for(let i=1;i<coords.length;i++){const a=point(...coords[i-1],y),b=point(...coords[i],y),v=b.clone().sub(a);const m=box(scene,width,.12,v.length(),(a.x+b.x)/2,y,(a.z+b.z)/2,mat);m.rotation.y=Math.atan2(v.x,v.z);m.castShadow=false;const c=new THREE.Mesh(new THREE.CylinderGeometry(width/2,width/2,.13,10),mat);c.position.copy(a);scene.add(c);}}
 function paintText(text,x,z,w,d,{color='#5d867c',font='500 46px sans-serif',sub=''}={}){
  const c=document.createElement('canvas');c.width=768;c.height=192;const cx=c.getContext('2d');cx.clearRect(0,0,c.width,c.height);cx.fillStyle=color;cx.font=font;cx.textAlign='center';cx.textBaseline='middle';cx.fillText(text,384,sub?70:96);if(sub){cx.font='18px sans-serif';cx.fillText(sub,384,132);}const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));m.rotation.x=-Math.PI/2;m.position.copy(point(x,z,.65));scene.add(m);return m;
 }
@@ -106,48 +158,12 @@ const landBoundary=[[170,298],[1228,298],[1228,528],[1507,588],[1514,850],[1665,
 const lakeBoundary=[[198,298],[1228,298],[1228,467],[1218,532],[1191,589],[1151,657],[1122,667],[773,668],[747,678],[726,697],[648,650],[640,596],[605,550],[577,492],[555,451],[515,414],[477,393],[425,387],[383,392],[336,407],[288,421],[245,427],[215,419],[198,397]];
 const inlet=[[647,651],[724,697],[702,742],[681,794],[668,835],[607,834],[628,768],[638,708]];
 function buildTerrain(){
- shapeMesh(landBoundary,-7,7,material('#d9e2ca'));
+ shapeMesh(landBoundary,-7,7,material('#c7d8b3'));
  shapeMesh(lakeBoundary,.12,.24,material('#86c5c3',{roughness:.28,metalness:.08}));
  shapeMesh(inlet,.12,.24,material('#86c5c3',{roughness:.28,metalness:.08}));
  shapeMesh([[1200,661],[1235,686],[1305,695],[1360,700],[1372,717],[1360,728],[1298,726],[1240,705],[1195,684]],.17,.15,material('#93ceca'));
- // Main paths follow the spatial relationships of the school's published guide map.
- const roads=[
-  {p:[[192,435],[198,1015],[229,1043],[1877,1043]],w:6.5,c:'#c7cfc4'},
-  {p:[[211,1060],[1880,1060]],w:5.5,c:'#bbc7bc'},
-  {p:[[231,536],[379,536],[395,486],[469,485]],w:4},
-  {p:[[240,746],[389,746],[540,747],[670,793],[719,818],[915,866],[1085,866]],w:4.2},
-  {p:[[227,806],[387,806],[393,966],[395,1035]],w:3.5},
-  {p:[[390,488],[390,736]],w:3.5},
-  {p:[[519,530],[518,645],[571,645],[648,650],[725,697],[765,686],[1128,686],[1230,532],[1494,602],[1495,1043]],w:4.5},
-  {p:[[535,750],[530,809],[530,954],[681,954],[681,1042]],w:4},
-  {p:[[239,903],[511,903]],w:3.5},
-  {p:[[276,536],[276,793]],w:3},
-  {p:[[415,631],[509,631]],w:3},
-  {p:[[543,667],[608,665]],w:3},
-  {p:[[718,819],[729,780],[755,719],[780,699],[900,744]],w:3},
-  {p:[[915,687],[915,847],[865,919]],w:3.5},
-  {p:[[965,687],[965,783],[1061,783],[1062,686]],w:3},
-  {p:[[1104,686],[1104,862],[1095,952],[1095,1031]],w:4},
-  {p:[[1046,809],[1030,839],[1008,849],[981,841],[968,812]],w:3},
-  {p:[[710,817],[698,852],[699,932],[753,934],[801,889],[1080,889]],w:2.5},
-  {p:[[1010,1046],[1010,866]],w:5},
-  {p:[[691,963],[785,1005],[997,1020],[1494,1020]],w:4},
-  {p:[[890,952],[1253,952],[1420,952]],w:4},
-  {p:[[1140,689],[1176,780],[1150,844],[1173,952]],w:3.2},
-  {p:[[1173,833],[1420,843],[1490,843]],w:4},
-  {p:[[1266,836],[1266,1020]],w:3.5},
-  {p:[[1412,718],[1412,1022]],w:4},
-  {p:[[1231,735],[1407,735]],w:3},
-  {p:[[1511,952],[1656,952],[1656,789]],w:4},
-  {p:[[1663,1034],[1861,1034],[1860,801],[1684,801]],w:3.8},
-  {p:[[1738,811],[1738,1033]],w:3.2},
-  {p:[[1795,809],[1795,1032]],w:3.2},
-  {p:[[1662,869],[1858,869]],w:3.2},
-  {p:[[1663,935],[1859,935]],w:3.2}
- ];
- for(const r of roads)pathLine(r.p,r.w,r.c||'#f5f1df');
- pathLine([[544,747],[680,791]],6,'#f6edd6',1.2);
- pathLine([[640,648],[720,695]],5,'#efe9d8',1.2);
+ // Wide, contrasting roads with a pale shoulder; widths are illustrative.
+ for(const r of roads){pathLine(r.p,(r.w+5)*.4,'#d8dcce',.29);pathLine(r.p,r.w*.4,r.external?'#63777c':'#879494',.44);}
  const plaza=material('#ebe4d2');box(scene,45,.2,31,point(1010,783).x,.3,point(1010,783).z,plaza).castShadow=false;
  paintText('南  湖',862,502,110,29,{color:'#4d9e9c',font:'300 55px serif',sub:'N A N H U   L A K E'});
  paintText('民 族 大 道',1250,1061,80,10,{color:'#899786',font:'500 35px sans-serif'});
@@ -186,7 +202,9 @@ function campusBuilding(p){
  const g=new THREE.Group();g.position.copy(point(p.x,p.z));g.userData.placeId=p.id;g.userData.matches=true;groups.set(p.id,g);scene.add(g);
  const w=p.w*.4,d=p.d*.4,h=p.h;
  const block=(bw,bd,bh,x=0,z=0,opt={})=>buildingBlock(g,bw,bd,bh,x,z,p.cat,opt);
- if(p.kind==='library'){
+ if(p.kind==='region'){return g;}
+ if(buildingParts[p.id]){for(const[x,z,bw,bd,bh]of buildingParts[p.id])block(bw*.4,bd*.4,bh,(x-p.x)*.4,(z-p.z)*.4);}
+ else if(p.kind==='library'){
    block(w+4,d+3,8,0,0);block(9,d*.75,47,-9,0);block(9,d*.75,47,9,0);
    for(const x of [-9,9]){
      box(g,10,1.3,d*.8,x,46.7,0,material('#b27754'));
@@ -232,6 +250,9 @@ function campusBuilding(p){
  }else if(p.kind==='L'){
    block(w*.35,d,h,-w*.32,0);block(w,d*.27,h,0,d*.36);
  }else block(w,d,h);
+ if(!['gate','stadium','garden'].includes(p.kind)){
+  const label=(p.short||p.name);const c=document.createElement('canvas');c.width=512;c.height=128;const cx=c.getContext('2d');cx.fillStyle='#ffffff';cx.fillRect(0,0,512,128);cx.fillStyle='#233c42';cx.font='bold 58px sans-serif';cx.textAlign='center';cx.textBaseline='middle';cx.fillText(label,256,68,480);const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;const plaque=new THREE.Mesh(new THREE.PlaneGeometry(Math.max(10,Math.min(w,24)),Math.max(3,Math.min(w,24))/4),new THREE.MeshBasicMaterial({map:texture}));plaque.rotation.x=-Math.PI/2;plaque.position.set(0,h+2,0);g.add(plaque);
+ }
  if(!p.kind.startsWith('dorm-'))registerOccupied(p.x,p.z,p.w,p.d);
  return g;
 }
@@ -244,71 +265,103 @@ function addContextBuildings(){
 function buildTrees(){
  let seed=1951;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
  const coords=[];let attempts=0;
- while(coords.length<330&&attempts++<22000){const x=183+rand()*1674,z=388+rand()*649;if(!inside(x,z,landBoundary)||inside(x,z,lakeBoundary)||inside(x,z,inlet))continue;if(occupied.some(b=>Math.abs(x-b.x)<b.w/2+6&&Math.abs(z-b.z)<b.d/2+6))continue;const p=point(x,z);if(coords.some(c=>c.p.distanceTo(p)<5.3))continue;coords.push({p,h:4+rand()*4,r:2.1+rand()*1.8,shade:rand()});}
+ while(coords.length<245&&attempts++<22000){const x=183+rand()*1674,z=388+rand()*649;if(nearRoad(x,z,12))continue;if(!inside(x,z,landBoundary)||inside(x,z,lakeBoundary)||inside(x,z,inlet))continue;if(occupied.some(b=>Math.abs(x-b.x)<b.w/2+6&&Math.abs(z-b.z)<b.d/2+6))continue;const p=point(x,z);if(coords.some(c=>c.p.distanceTo(p)<5.3))continue;coords.push({p,h:4+rand()*4,r:2.1+rand()*1.8,shade:rand()});}
  const trunks=new THREE.InstancedMesh(new THREE.CylinderGeometry(.35,.5,1,5),material('#ae9b77'),coords.length);
  const crowns=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,0),material('#7a9a6b'),coords.length);const dummy=new THREE.Object3D();
  coords.forEach((c,i)=>{dummy.position.copy(c.p);dummy.position.y=c.h*.4;dummy.scale.set(1,c.h*.8,1);dummy.updateMatrix();trunks.setMatrixAt(i,dummy.matrix);dummy.position.y=c.h*.75;dummy.scale.set(c.r,c.r*1.4,c.r);dummy.rotation.y=i;dummy.updateMatrix();crowns.setMatrixAt(i,dummy.matrix);crowns.setColorAt(i,new THREE.Color(c.shade>.88?'#b8ab70':c.shade>.5?'#87a471':'#6e9165'));});trunks.castShadow=true;crowns.castShadow=true;crowns.receiveShadow=true;scene.add(trunks,crowns);
 }
 function createLabels(){
- for(const p of places){const b=document.createElement('button');b.className='map-label';b.type='button';b.style.setProperty('--cat',categories[p.cat].color);b.innerHTML='<i class="label-dot"></i>'+ (p.short||p.name);b.setAttribute('aria-label','查看'+p.name);b.onclick=()=>selectPlace(p.id);$('labels').append(b);labelNodes.set(p.id,b);}
+ for(const p of places){const b=document.createElement('button');b.className='map-label'+(p.cat==='gate'?' gate-label':'');b.type='button';b.dataset.place=p.id;b.style.setProperty('--cat',categories[p.cat].color);b.innerHTML='<i class="label-dot"></i>'+(p.short||p.name);b.setAttribute('aria-label','查看'+p.name);b.onclick=()=>selectPlace(p.id);$('labels').append(b);labelNodes.set(p.id,b);}
+ for(const r of roads.filter(r=>r.label&&!r.unnamed)){const n=document.createElement('span');n.className='road-label';n.textContent=r.name;$('road-labels').append(n);roadLabelNodes.set(r.id,n);}
 }
 function updateLabels(){
- if(!sceneReady||!camera)return;const rects=[],w=sceneEl.clientWidth,h=sceneEl.clientHeight, matches=new Set(filteredPlaces().map(p=>p.id));
- const sorted=[...places].sort((a,b)=>((b.id===selectedId?100:0)+(b.priority||0))-((a.id===selectedId?100:0)+(a.priority||0)));
- for(const p of sorted){
-   const b=labelNodes.get(p.id),active=p.id===selectedId;
-   if(!active&&(!matches.has(p.id)||(camera.zoom<1.6&&activeCategory==='all'&&!searchQuery&&(p.priority||0)<5))){b.style.display='none';continue;}
-   const pos=point(p.x,p.z,p.h+7).project(camera);const x=(pos.x*.5+.5)*w,y=(-pos.y*.5+.5)*h;const width=(p.short||p.name).length*10+28,height=29;
-   const r={l:x-width/2-4,r:x+width/2+4,t:y-height-14,b:y+8};
-   const crowded=rects.some(k=>r.l<k.r&&r.r>k.l&&r.t<k.b&&r.b>k.t);
-   const visible=(pos.z>-1&&pos.z<1&&x>30&&x<w-25&&y>65&&y<h-60)&&(!crowded||active);
-   b.style.display=visible?'flex':'none';b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));
-   if(visible){b.style.transform='translate('+x.toFixed(1)+'px,'+y.toFixed(1)+'px) translate(-50%,-100%)';rects.push(r);}
+ if(!sceneReady||!camera)return;const rects=[],w=sceneEl.clientWidth,h=sceneEl.clientHeight,matches=new Set(filteredPlaces().map(p=>p.id));
+ const reserved=[...stage.querySelectorAll('.view-switch,.map-tools,.layer-controls,.detail-card:not([hidden]),.tour-panel:not([hidden]),.mini-map')].map(el=>{const a=el.getBoundingClientRect(),b=stage.getBoundingClientRect();return {l:a.left-b.left,r:a.right-b.left,t:a.top-b.top,b:a.bottom-b.top};});
+ function placeLabel(el,pos,text,active,road=false){
+  pos.project(camera);const x=(pos.x*.5+.5)*w,y=(-pos.y*.5+.5)*h,width=text.length*(road?12:13)+28,height=road?24:33;
+  const r={l:x-width/2-3,r:x+width/2+3,t:y-height-5,b:y+5};const crowded=[...rects,...reserved].some(k=>r.l<k.r&&r.r>k.l&&r.t<k.b&&r.b>k.t);
+  const visible=pos.z>-1&&pos.z<1&&r.l>8&&r.r<w-8&&r.t>8&&r.b<h-52&&(!crowded||active);
+  el.style.display=visible?'flex':'none';if(visible){el.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;rects.push(r);}return visible;
  }
- const origin=new THREE.Vector3(0,0,0).project(camera),north=new THREE.Vector3(40,0,0).project(camera);const angle=Math.atan2(north.x-origin.x,north.y-origin.y)*180/Math.PI;$('compass-arrow').style.transform='rotate('+angle+'deg)';
+ const mainGate=byId.get('gate'),mainLabel=labelNodes.get('gate');if($('layer-gates').checked&&mapMode!=='original'&&(selectedId||matches.has('gate'))&&!(routeData&&routeStart==='gate')){mainLabel.classList.toggle('active',selectedId==='gate');placeLabel(mainLabel,point(mainGate.x,mainGate.z,mapMode==='3d'?15:3),mainGate.name,false);}else mainLabel.style.display='none';
+ for(const r of roads.filter(r=>r.label&&!r.unnamed&&(r.priority||0)>=8&&activeCategory!=='gate')){const el=roadLabelNodes.get(r.id);if($('layer-roads').checked&&mapMode!=='original')placeLabel(el,point(...r.label,2.2),r.name,false,true);else el.style.display='none';}
+if(routeData){const el=$('route-start-pin'),p=routeData.points[0];placeLabel(el,point(...p,3),el.textContent,true);}
+ const sorted=[...places].sort((a,b)=>((b.id===selectedId?100:0)+(b.priority||0))-((a.id===selectedId?100:0)+(a.priority||0)));
+ for(const p of sorted){const el=labelNodes.get(p.id),active=p.id===selectedId,gate=p.cat==='gate';if(p.id==='gate'&&!active)continue;if(routeData&&p.id===routeStart){el.style.display='none';continue;}
+  const hidden=!active&&(!selectedId&&!matches.has(p.id)||!$('layer-buildings').checked&& !gate||gate&&!$('layer-gates').checked||camera.zoom<1.65&&activeCategory==='all'&&!searchQuery&&(p.priority||0)<6||p.kind==='region'&&camera.zoom>3||mapMode==='original');
+  if(hidden){el.style.display='none';continue;}
+  el.classList.toggle('active',active);el.setAttribute('aria-pressed',String(active));placeLabel(el,point(p.x,p.z,mapMode==='3d'?p.h+8:3),p.short||p.name,active);
+ }
+ for(const r of roads.filter(r=>roadLabelNodes.has(r.id)&&((r.priority||0)<8||activeCategory==='gate'))){const el=roadLabelNodes.get(r.id);if(!$('layer-roads').checked||mapMode==='original'||camera.zoom<1.7&&(r.priority||0)<7){el.style.display='none';continue;}placeLabel(el,point(...r.label,2.2),r.name,false,true);}
+ const origin=new THREE.Vector3().project(camera),north=new THREE.Vector3(40,0,0).project(camera);const angle=Math.atan2(north.x-origin.x,north.y-origin.y)*180/Math.PI;$('compass-arrow').style.transform='rotate('+angle+'deg)';
+ stage.classList.toggle('is-close',camera.zoom>2);$('zoom-level').textContent=camera.zoom.toFixed(1)+'×';$('zoom-in').disabled=camera.zoom>=23.99;$('zoom-out').disabled=camera.zoom<=.701;
+ $('zoom-detail').textContent=camera.zoom<2?'全校概览':camera.zoom<6?'道路与楼栋':'近景细节';
+ updateMiniMap();
+}
+function updateMiniMap(){
+ if(!camera)return;const c=$('mini-canvas'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle='#d4e3c4';ctx.fillRect(0,0,c.width,c.height);const sx=c.width/1800,sz=c.height/820;
+ const transform=p=>[(p[0]-130)*sx,(p[1]-280)*sz];
+ ctx.beginPath();lakeBoundary.forEach((p,i)=>{const[x,z]=transform(p);i?ctx.lineTo(x,z):ctx.moveTo(x,z);});ctx.closePath();ctx.fillStyle='#70b9c0';ctx.fill();
+ for(const r of roads){ctx.beginPath();r.p.forEach((p,i)=>{const[x,z]=transform(p);i?ctx.lineTo(x,z):ctx.moveTo(x,z);});ctx.strokeStyle='#8b9793';ctx.lineWidth=1;ctx.stroke();}
+ if(routeData){ctx.beginPath();routeData.points.forEach((p,i)=>{const[x,z]=transform(p);i?ctx.lineTo(x,z):ctx.moveTo(x,z);});ctx.strokeStyle='#e95d36';ctx.lineWidth=2.5;ctx.stroke();}
+ const[x,z]=transform([controls.target.x/.4+1024,controls.target.z/.4+700]);ctx.strokeStyle='#174c40';ctx.lineWidth=1.5;const fw=Math.min(c.width,110/camera.zoom),fh=Math.min(c.height,75/camera.zoom);ctx.strokeRect(x-fw/2,z-fh/2,fw,fh);ctx.fillStyle='#174c40';ctx.beginPath();ctx.arc(x,z,2,0,Math.PI*2);ctx.fill();
 }
 function flyTo(target,zoom,offset=null){
  if(!sceneReady)return;controls.autoRotate=false;syncRotateButton();
  const direction=offset||camera.position.clone().sub(controls.target);
  const to=target.clone().add(direction);
  if(reducedMotion){controls.target.copy(target);camera.position.copy(to);camera.zoom=zoom;camera.updateProjectionMatrix();controls.update();updateLabels();return;}
- animation={start:performance.now(),duration:1050,fromPos:camera.position.clone(),toPos:to,fromTarget:controls.target.clone(),toTarget:target.clone(),fromZoom:camera.zoom,toZoom:zoom};
+ animation={start:performance.now(),duration:650,fromPos:camera.position.clone(),toPos:to,fromTarget:controls.target.clone(),toTarget:target.clone(),fromZoom:camera.zoom,toZoom:zoom};
 }
 function isMobile(){return window.innerWidth<=760;}
-function defaultOffset(){return isMobile()?new THREE.Vector3(660,820,80):new THREE.Vector3(80,560,660);}
-function topOffset(){return isMobile()?new THREE.Vector3(.1,850,.001):new THREE.Vector3(0,850,.1);}
-function resetView(){
- if(!sceneReady)return;if(tourIndex>=0)stopTour();clearSelection();isTop=false;updateViewButtons();controls.maxPolarAngle=Math.PI/2.3;flyTo(point(1020,720),1,defaultOffset());$('view-state').textContent='自由探索';
+function defaultOffset(){return isMobile()?new THREE.Vector3(-660,820,80):new THREE.Vector3(80,560,660);}
+function topOffset(){return isMobile()?new THREE.Vector3(-.1,850,.001):new THREE.Vector3(0,850,.1);}
+function setMapMode(mode,animate=true){
+ if(!sceneReady)return;mapMode=mode;isTop=mode!=='3d';updateViewButtons();
+ for(const child of scene.children){if(child===originalMap||child===routeGroup||child===selectionRing||child===selectionBeacon||child.isLight)continue;child.visible=mode!=='original';}
+ if(originalMap)originalMap.visible=mode==='original';
+ for(const g of groups.values())g.scale.y=mode==='plan'?.015:1;
+ selectionBeacon.visible=!!selectedId&&mode==='3d';controls.enableRotate=mode==='3d';
+ $('view-state').textContent=mode==='3d'?'3D 看建筑':mode==='plan'?'平面认路':'学校原图对照';
+ $('original-note').hidden=mode!=='original';
+ if(animate)flyTo(controls.target,camera.zoom,isTop?topOffset():defaultOffset());
 }
-function updateViewButtons(){$('view-3d').classList.toggle('active',!isTop);$('view-top').classList.toggle('active',isTop);$('view-3d').setAttribute('aria-pressed',String(!isTop));$('view-top').setAttribute('aria-pressed',String(isTop));}
-$('view-top').onclick=()=>{if(!sceneReady)return;isTop=true;updateViewButtons();flyTo(controls.target,camera.zoom,topOffset());$('view-state').textContent='平面鸟瞰';};
-$('view-3d').onclick=()=>{if(!sceneReady)return;isTop=false;updateViewButtons();flyTo(controls.target,camera.zoom,defaultOffset());$('view-state').textContent='自由探索';};
-$('reset-view').onclick=resetView;
-function zoomBy(factor){if(!sceneReady)return;animation=null;camera.zoom=THREE.MathUtils.clamp(camera.zoom*factor,.7,5);camera.updateProjectionMatrix();controls.update();updateLabels();}
-$('zoom-in').onclick=()=>zoomBy(1.25);$('zoom-out').onclick=()=>zoomBy(.8);
+function resetView(){
+ if(!sceneReady)return;if(tourIndex>=0)stopTour();clearSelection();activeCategory='all';searchQuery='';$('search').value='';renderFilters();renderList();setMapMode('3d',false);controls.maxPolarAngle=Math.PI/2.3;flyTo(point(1020,720),1,defaultOffset());
+}
+function updateViewButtons(){for(const [id,mode]of [['view-3d','3d'],['view-top','plan'],['view-original','original']]){const on=mode===mapMode;$(id).classList.toggle('active',on);$(id).setAttribute('aria-pressed',String(on));}}
+$('view-top').onclick=()=>setMapMode('plan');$('view-3d').onclick=()=>setMapMode('3d');$('view-original').onclick=()=>setMapMode('original');$('reset-view').onclick=resetView;
+function zoomBy(factor){if(!sceneReady)return;animation=null;camera.zoom=THREE.MathUtils.clamp(camera.zoom*factor,.7,24);camera.updateProjectionMatrix();controls.update();updateLabels();}
+$('zoom-in').onclick=()=>zoomBy(1.4);$('zoom-out').onclick=()=>zoomBy(1/1.4);
 function syncRotateButton(){if(!controls)return;$('rotate-button').setAttribute('aria-pressed',String(controls.autoRotate));$('rotate-button').setAttribute('aria-label',controls.autoRotate?'暂停自动旋转':'开启自动旋转');}
-$('rotate-button').onclick=()=>{if(!sceneReady)return;animation=null;if(tourIndex>=0)stopTour();if(isTop){isTop=false;updateViewButtons();camera.position.copy(controls.target.clone().add(defaultOffset()));}controls.autoRotate=!controls.autoRotate;syncRotateButton();$('view-state').textContent=controls.autoRotate?'环绕校园':'自由探索';};
+$('rotate-button').onclick=()=>{if(!sceneReady)return;animation=null;if(tourIndex>=0)stopTour();if(isTop)setMapMode('3d');controls.autoRotate=!controls.autoRotate;syncRotateButton();};
+$('pan-mode').onclick=()=>{const rotate=$('pan-mode').getAttribute('aria-pressed')!=='true';$('pan-mode').setAttribute('aria-pressed',String(rotate));$('pan-mode').textContent=rotate?'↻ 旋转':'✥ 平移';controls.mouseButtons.LEFT=rotate?THREE.MOUSE.ROTATE:THREE.MOUSE.PAN;controls.touches.ONE=rotate?THREE.TOUCH.ROTATE:THREE.TOUCH.PAN;showToast(rotate?'拖动旋转视角；右键仍可平移':'拖动移动地图；滚轮或双指缩放');};
+$('fullscreen').onclick=()=>{document.body.classList.toggle('map-fullscreen');$('fullscreen').setAttribute('aria-pressed',String(document.body.classList.contains('map-fullscreen')));$('fullscreen').textContent=document.body.classList.contains('map-fullscreen')?'退出全屏':'全屏看图';setMobileMenu(false);requestAnimationFrame(resize);};
+for(const id of ['layer-roads','layer-buildings','layer-gates'])$(id).onchange=updateLabels;
+$('mini-map').onclick=resetView;
 function resize(){if(!renderer)return;const w=sceneEl.clientWidth,h=sceneEl.clientHeight;if(!w||!h)return;const aspect=w/h,mobile=isMobile();const span=mobile?440:790;camera.left=-span/2;camera.right=span/2;camera.top=span/2/aspect;camera.bottom=-span/2/aspect;camera.updateProjectionMatrix();renderer.setSize(w,h);if(lastViewSize.mobile!==undefined&&lastViewSize.mobile!==mobile){animation=null;camera.position.copy(controls.target.clone().add(isTop?topOffset():defaultOffset()));controls.update();}lastViewSize={w,h,mobile};updateLabels();}
 function onPick(e){
  if(!pointerStart||Math.hypot(e.clientX-pointerStart.x,e.clientY-pointerStart.y)>7||performance.now()-pointerStart.time>600)return;
  const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);raycaster.setFromCamera(pointer,camera);
+ if(mapMode!=='3d'){const ground=new THREE.Plane(new THREE.Vector3(0,1,0),0),hit=new THREE.Vector3();if(raycaster.ray.intersectPlane(ground,hit)){const x=hit.x/.4+1024,z=hit.z/.4+700;const candidates=places.filter(p=>p.kind!=='region'&&p.kind!=='garden'&&Math.abs(x-p.x)<p.w/2+4&&Math.abs(z-p.z)<p.d/2+4);candidates.sort((a,b)=>Math.hypot(a.x-x,a.z-z)-Math.hypot(b.x-x,b.z-z));if(candidates[0])selectPlace(candidates[0].id);}pointerStart=null;return;}
  const intersections=raycaster.intersectObjects(pickables,false);if(intersections.length){let obj=intersections[0].object;while(obj&&!obj.userData.placeId)obj=obj.parent;if(obj?.userData.placeId)selectPlace(obj.userData.placeId);}else if($('sidebar').classList.contains('open'))setMobileMenu(false);
  pointerStart=null;
 }
 function init(){
- renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.13;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;sceneEl.append(renderer.domElement);
+ renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.96;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;sceneEl.append(renderer.domElement);
  scene=new THREE.Scene();camera=new THREE.OrthographicCamera(-400,400,300,-300,.1,4000);camera.position.copy(point(1020,720).add(defaultOffset()));
- controls=new OrbitControls(camera,renderer.domElement);controls.target.copy(point(1020,720));controls.enableDamping=true;controls.dampingFactor=.09;controls.maxPolarAngle=Math.PI/2.3;controls.minPolarAngle=.001;controls.minZoom=.7;controls.maxZoom=5;controls.zoomSpeed=.8;controls.rotateSpeed=.65;controls.panSpeed=.7;controls.autoRotateSpeed=.45;controls.screenSpacePanning=false;controls.listenToKeyEvents(sceneEl);controls.update();
- scene.add(new THREE.HemisphereLight('#fff9e8','#afc3b2',2.25));
- const sun=new THREE.DirectionalLight('#fff1da',2.8);sun.position.set(-180,340,-130);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-470,right:470,top:390,bottom:-390,near:1,far:1100});sun.shadow.bias=-.0002;sun.shadow.normalBias=.8;sun.shadow.radius=3;scene.add(sun);scene.add(new THREE.AmbientLight('#ffffff',.5));
+ controls=new OrbitControls(camera,renderer.domElement);controls.target.copy(point(1020,720));controls.enableDamping=true;controls.dampingFactor=.09;controls.maxPolarAngle=Math.PI/2.3;controls.minPolarAngle=.001;controls.minZoom=.7;controls.maxZoom=24;controls.zoomSpeed=1.1;controls.zoomToCursor=true;controls.mouseButtons.LEFT=THREE.MOUSE.PAN;controls.touches.ONE=THREE.TOUCH.PAN;controls.rotateSpeed=.65;controls.panSpeed=.7;controls.autoRotateSpeed=.45;controls.screenSpacePanning=false;controls.listenToKeyEvents(sceneEl);controls.update();
+ scene.add(new THREE.HemisphereLight('#fff9e8','#afc3b2',1.7));
+ const sun=new THREE.DirectionalLight('#fff1da',2.1);sun.position.set(-180,340,-130);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-470,right:470,top:390,bottom:-390,near:1,far:1100});sun.shadow.bias=-.0002;sun.shadow.normalBias=.8;sun.shadow.radius=3;scene.add(sun);scene.add(new THREE.AmbientLight('#ffffff',.5));
  buildTerrain();for(const p of places)campusBuilding(p);addContextBuildings();buildTrees();
+ const originalTexture=new THREE.TextureLoader().load('./assets/campus-map.jpg');originalTexture.colorSpace=THREE.SRGBColorSpace;originalTexture.anisotropy=renderer.capabilities.getMaxAnisotropy();originalMap=new THREE.Mesh(new THREE.PlaneGeometry(2048*.4,1240*.4),new THREE.MeshBasicMaterial({map:originalTexture,toneMapped:false}));originalMap.rotation.x=-Math.PI/2;originalMap.position.copy(point(1024,620,.5));originalMap.visible=false;scene.add(originalMap);
  selectionRing=new THREE.Mesh(new THREE.RingGeometry(.97,1,80),new THREE.MeshBasicMaterial({color:'#2c8769',transparent:true,opacity:.8,side:THREE.DoubleSide,depthWrite:false}));selectionRing.rotation.x=-Math.PI/2;selectionRing.visible=false;scene.add(selectionRing);
  selectionBeacon=new THREE.Mesh(new THREE.OctahedronGeometry(2.2,0),material('#d49a59',{emissive:'#d49a59',emissiveIntensity:.1}));selectionBeacon.visible=false;scene.add(selectionBeacon);
  createLabels();sceneReady=true;resize();renderList();$('loading').hidden=true;
  renderer.domElement.addEventListener('pointerdown',e=>{pointerStart={x:e.clientX,y:e.clientY,time:performance.now()};});renderer.domElement.addEventListener('pointerup',onPick);renderer.domElement.addEventListener('pointercancel',()=>pointerStart=null);
  renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();sceneReady=false;$('error-panel').hidden=false;});
  controls.addEventListener('start',()=>{animation=null;if(tourIndex>=0&&!tourPaused){tourPaused=true;clearTimeout(tourTimer);$('tour-pause').textContent='继续';$('tour-pause').setAttribute('aria-pressed','true');}controls.autoRotate=false;syncRotateButton();});
- controls.addEventListener('change',()=>{if(!animation){const polar=controls.getPolarAngle();if(isTop&&polar>.08){isTop=false;updateViewButtons();$('view-state').textContent='自由探索';}}});
+ controls.addEventListener('change',updateLabels);
  new ResizeObserver(resize).observe(sceneEl);
  if(selectedId)selectPlace(selectedId);
  requestAnimationFrame(frame);
@@ -318,6 +371,6 @@ function frame(now){
  if(animation){const a=animation;const t=Math.min(1,(now-a.start)/a.duration);const k=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;camera.position.lerpVectors(a.fromPos,a.toPos,k);controls.target.lerpVectors(a.fromTarget,a.toTarget,k);camera.zoom=a.fromZoom+(a.toZoom-a.fromZoom)*k;camera.updateProjectionMatrix();if(t>=1)animation=null;}
  controls.update();
  if(!reducedMotion){waterWaves.forEach(l=>l.material.opacity=.22+Math.sin(now*.0006+l.userData.phase)*.1);if(selectionBeacon.visible)selectionBeacon.rotation.y=now*.0008;selectionRing.material.opacity=.65+Math.sin(now*.002)*.18;}
- renderer.render(scene,camera);if(frameCount%2===0)updateLabels();
+ renderer.render(scene,camera);if(frameCount%3===0)updateLabels();
 }
 try{init();}catch(err){console.error('Campus scene could not initialize:',err);$('loading').hidden=true;$('error-panel').hidden=false;}

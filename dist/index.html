@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#1c6252">
-  <meta name="description" content="旋转、缩放、点击建筑，认识中南民族大学的教学楼、图书馆和生活设施。新生校园导览示意模型。">
+  <meta name="description" content="旋转、缩放、点击建筑，认识中南民族大学的教学楼、图书馆和生活设施。清晰路网、校门入口、楼栋查找与24倍缩放。">
   <title>遇见民大 · 3D 校园导览</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
@@ -12,13 +12,13 @@
 <body>
 <header class="topbar">
   <a class="brand" href="./" aria-label="遇见民大首页"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="6" y="13" width="10" height="20" rx="1"/><rect x="24" y="13" width="10" height="20" rx="1"/><path d="M3 13 11 6l8 7M21 13l8-7 8 7M16 24h8M10 18v9m20-9v9"/></svg><span><strong>遇见民大<span class="brand-dot">.</span></strong><small>中南民族大学 · 校园导览</small></span></a>
-  <div class="header-note"><span class="live-dot"></span> 民族大道校区 <span class="pill">示意模型</span></div>
+  <div class="header-note"><span class="live-dot"></span> 民族大道校区 <span class="pill">认路参考</span></div>
   <nav class="top-actions"><button id="sources-button" class="text-button">参考地图 <span aria-hidden="true">↗</span></button><a class="official-link" href="https://wfw.scuec.edu.cn/xyvr/" target="_blank" rel="noopener noreferrer">官方实景 <span aria-hidden="true">↗</span></a></nav>
 </header>
 <main class="workspace">
   <aside class="sidebar" id="sidebar" aria-label="校园地点目录">
-    <div class="sidebar-head"><p class="eyebrow">YOUR FIRST DAY AT SCMU</p><h1>你好，新同学<span>从这里，认识民大。</span></h1><p class="intro">找到第一堂课，也找到大学生活。</p></div>
-    <div class="search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="search" type="search" placeholder="搜索楼号、图书馆、食堂…" aria-label="搜索校园地点" autocomplete="off"></div>
+    <div class="sidebar-head"><p class="eyebrow">YOUR FIRST DAY AT SCMU</p><h1>先找到楼，再认清路。</h1><p class="intro">楼号、宿舍和校门，都可以直接搜索。</p></div>
+    <div class="search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="search" type="search" placeholder="试试“10号楼”“北3栋”“南二门”" aria-label="搜索校园地点" autocomplete="off"></div>
     <div id="filters" class="filters" aria-label="地点分类"></div>
     <div class="list-title"><span id="result-title">探索校园</span><span id="result-count"></span></div>
     <div id="place-list" class="place-list"></div>
@@ -26,24 +26,28 @@
     <div class="sidebar-footer"><span>笃信好学 · 自然宽和</span><span>SCMU</span></div>
   </aside>
   <section class="map-stage" id="map-stage" aria-label="交互式三维校园地图">
-    <div id="scene" tabindex="0" aria-label="三维校园。拖动旋转，滚轮缩放；也可使用左侧目录选择建筑。"></div>
-    <div id="labels" class="map-labels"></div>
-    <div class="scene-heading"><div class="scene-overline"><span class="live-dot"></span><span id="view-state">自由探索</span></div><h2>南湖之畔，初见民大。</h2><p>点击一栋建筑，让校园离你更近一点。</p></div>
-    <div class="view-switch" aria-label="地图视角"><button id="view-3d" class="active" aria-pressed="true">3D 漫游</button><button id="view-top" aria-pressed="false">平面鸟瞰</button></div>
+    <div id="scene" tabindex="0" aria-label="校园地图。拖动平移、滚轮缩放。可切换旋转模式；通过目录选择建筑。"></div>
+    <div id="road-labels" class="map-labels road-labels"></div><div id="labels" class="map-labels"></div><div class="map-labels route-pins"><span class="route-start-pin" id="route-start-pin" hidden></span></div>
+    <div class="scene-heading"><div class="scene-overline"><span class="live-dot"></span><span id="view-state">自由探索</span></div><h2>中南民族大学</h2><p>道路 · 楼栋 · 校门</p></div>
+    <div class="view-switch" aria-label="地图视角"><button id="view-3d" class="active" aria-pressed="true">3D 建筑</button><button id="view-top" aria-pressed="false">平面认路</button><button id="view-original" aria-pressed="false">原图对照</button></div>
     <div id="tour-panel" class="tour-panel" hidden><div class="tour-panel-head"><span id="tour-counter"></span><button id="tour-close" aria-label="结束导览">×</button></div><h2 id="tour-title"></h2><p id="tour-copy"></p><div class="tour-progress" id="tour-progress"></div><div class="tour-controls"><button id="tour-prev" aria-label="上一站">← 上一站</button><button id="tour-pause" aria-pressed="false">暂停</button><button id="tour-next">下一站 →</button></div></div>
-    <div class="map-tools" aria-label="地图操作"><button id="zoom-in" aria-label="放大地图" title="放大">+</button><button id="zoom-out" aria-label="缩小地图" title="缩小">−</button><span></span><button id="reset-view" aria-label="返回全校视野" title="返回全校"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M9 9l-6-6m12 6 6-6M9 15l-6 6m12-6 6 6"/></svg></button><button id="rotate-button" aria-label="开启自动旋转" title="自动旋转" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg></button></div>
+    <div class="layer-controls" aria-label="地图标注"><label><input id="layer-roads" type="checkbox" checked> 路名</label><label><input id="layer-buildings" type="checkbox" checked> 楼栋</label><label><input id="layer-gates" type="checkbox" checked> 校门</label></div>
+    <div class="utility-tools"><button id="pan-mode" aria-pressed="false" title="切换拖动方式">✥ 平移</button><button id="fullscreen" aria-pressed="false">全屏看图</button></div>
+    <div id="original-note" class="original-note" hidden>学校公开原图 · 可继续缩放和平移</div>
+    <div id="route-banner" class="route-banner" hidden></div>
+    <div class="map-tools" aria-label="地图操作"><button id="zoom-in" aria-label="放大地图" title="放大">+</button><button id="zoom-out" aria-label="缩小地图" title="缩小">−</button><output id="zoom-level" aria-label="当前缩放倍数">1.0×</output><span></span><button id="reset-view" aria-label="返回全校视野" title="返回全校"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M9 9l-6-6m12 6 6-6M9 15l-6 6m12-6 6 6"/></svg></button><button id="rotate-button" aria-label="开启自动旋转" title="自动旋转" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg></button></div>
     <div class="compass" aria-label="方向指示"><svg id="compass-arrow" viewBox="0 0 60 60" aria-hidden="true"><path fill="#1c6252" d="M30 8 22 36 30 31Z"/><path fill="#adbab0" d="M30 8 38 36 30 31Z"/></svg><span id="compass-n">北 N</span></div>
-    <div class="map-caption"><span class="caption-line"></span><span>南湖 / NANHU LAKE</span></div>
+    <button class="mini-map" id="mini-map" title="返回全校视野" aria-label="小地图，点击返回全校"><canvas id="mini-canvas" width="240" height="110"></canvas><span>全校定位 <b>北 →</b></span></button><div class="zoom-caption" id="zoom-detail">全校概览</div><div class="map-caption"><span class="caption-line"></span><span>南湖 / NANHU LAKE</span></div>
     <article id="detail" class="detail-card" hidden aria-live="polite"></article>
     <button id="mobile-menu" class="mobile-menu" aria-expanded="false" aria-controls="sidebar">☷ 查找地点</button>
-    <div class="map-bottom"><div class="legend"><span><i style="--dot:#5d8db2"></i>教学学习</span><span><i style="--dot:#c29b62"></i>宿舍</span><span><i style="--dot:#d78059"></i>餐饮</span><span><i style="--dot:#719d79"></i>运动</span></div><div class="interaction-hint">拖动旋转 <b>·</b> 滚轮缩放 <b>·</b> 点击探索</div></div>
-    <div class="model-note">依据学校公开导览图整理 · 位置、外观与步道为简化示意</div>
+    <div class="map-bottom"><div class="legend"><span><i style="--dot:#5d8db2"></i>教学学习</span><span><i style="--dot:#c29b62"></i>宿舍</span><span><i style="--dot:#d78059"></i>餐饮</span><span><i style="--dot:#719d79"></i>运动</span></div><div class="interaction-hint">拖动平移 <b>·</b> 滚轮 / 双指缩放 <b>·</b> 最高 24×</div></div>
+    <div class="model-note">依据学校公开导览图 · 校门位置已标注，楼门待核实 · 非实时导航</div>
     <div id="loading" class="loading"><div class="loader-buildings"><i></i><i></i><i></i></div><strong>正在展开校园</strong><span>你的民大初印象，即将开始</span></div>
     <div id="error-panel" class="error-panel" hidden><h2>三维画面暂时无法显示</h2><p>可以继续使用地点目录，或打开学校公开地图。</p><button id="error-map">查看参考地图</button><button id="retry-button">重新加载</button></div>
     <div id="toast" role="status" class="toast" hidden></div>
   </section>
 </main>
-<dialog id="sources-dialog" class="sources-dialog"><div class="dialog-top"><div><p class="eyebrow">MAP & SOURCES</p><h2>从真实校园，走进三维导览</h2></div><button id="close-sources" aria-label="关闭参考地图">×</button></div><p class="source-note">本版根据学校公开校园导览图与校园全景整理，覆盖民族大道校区的主要教学与生活设施。建筑高度、外观和步道做了简化，未核验最新改造；不用于精确步行导航。宿舍楼栋、教室和服务安排请以校方最新信息为准。</p><a href="https://wfw.scuec.edu.cn/xyvr/assets/83120wfOyus/image/31c990fda8131e568b72254badc228b9v5.jpg" target="_blank" rel="noopener noreferrer" title="打开学校原始地图"><img src="./assets/campus-map.jpg" alt="中南民族大学官方校园导览图，原图以西为上方，北在右侧。" loading="lazy"></a><div class="source-links"><a href="https://wfw.scuec.edu.cn/xyvr/" target="_blank" rel="noopener noreferrer">学校官方校园全景 ↗</a><a href="https://www.scmu.edu.cn/xxkg/xxjj.htm" target="_blank" rel="noopener noreferrer">学校简介 ↗</a><a href="https://lib.scmu.edu.cn/" target="_blank" rel="noopener noreferrer">图书馆官网 ↗</a></div><p class="source-credit">地图来源：中南民族大学官方校园全景。此页为独立制作的校园导览原型，非校方官方产品。资料查阅：2026 年 10 月。</p></dialog>
+<dialog id="sources-dialog" class="sources-dialog"><div class="dialog-top"><div><p class="eyebrow">MAP & SOURCES</p><h2>从真实校园，走进三维导览</h2></div><button id="close-sources" aria-label="关闭参考地图">×</button></div><p class="source-note">本版根据学校公开校园导览图与校园全景整理，覆盖民族大道校区的主要教学与生活设施。建筑高度、外观和步道做了简化，未核验最新改造；不用于精确步行导航。校门位置按原图标注，建筑具体楼门未全面核实。橙色路线沿公开图路网绘制，仅到楼旁道路，不代表当前可通行。宿舍分配、教室和服务安排请以校方最新信息为准。</p><a href="https://wfw.scuec.edu.cn/xyvr/assets/83120wfOyus/image/31c990fda8131e568b72254badc228b9v5.jpg" target="_blank" rel="noopener noreferrer" title="打开学校原始地图"><img src="./assets/campus-map.jpg" alt="中南民族大学官方校园导览图，原图以西为上方，北在右侧。" loading="lazy"></a><div class="source-links"><a href="https://wfw.scuec.edu.cn/xyvr/" target="_blank" rel="noopener noreferrer">学校官方校园全景 ↗</a><a href="https://www.scmu.edu.cn/xxkg/xxjj.htm" target="_blank" rel="noopener noreferrer">学校简介 ↗</a><a href="https://lib.scmu.edu.cn/" target="_blank" rel="noopener noreferrer">图书馆官网 ↗</a></div><p class="source-credit">地图来源：中南民族大学官方校园全景。此页为独立制作的校园导览原型，非校方官方产品。资料查阅：2026 年 10 月。</p></dialog>
 <script type="module" src="./app.js"></script>
 </body>
 </html>

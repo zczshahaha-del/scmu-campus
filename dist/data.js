@@ -1,5 +1,7 @@
+import { gates, dorms } from './map-data.js';
 export const categories = {
   all:{name:'全部',color:'#1c6252'},
+  gate:{name:'校门入口',color:'#247653'},
   study:{name:'教学学习',color:'#5d8db2'},
   life:{name:'宿舍生活',color:'#c29b62'},
   food:{name:'餐饮',color:'#d78059'},
@@ -55,3 +57,23 @@ export const tour = [
  ['north-dorm','熟悉生活的半径','宿舍、食堂、球场，组成日常生活的几个点。具体宿舍以学校分配为准。'],
  ['field-center','把校园留给生活','从运动场到南湖畔，学习之外，还有许多地方等你慢慢认识。']
 ];
+
+// Keep region labels for orientation; individual dormitories are searchable.
+for (const p of places) {
+ if (p.id === 'north-dorm' || p.id === 'south-dorm') { p.kind='region'; p.h=0; p.brief='放大可查看每一栋宿舍；搜索时请带上南区或北区。'; p.tip='请按学校分配核对具体楼栋。'; }
+ if (p.id === 'teach-15') p.tip='先核对楼号和教室号；具体楼门位置尚未核实。';
+}
+places.splice(places.findIndex(p=>p.id==='gate'),1,...gates);
+places.push(...dorms);
+for (const p of places) {
+ p.entry ||= {status:'unverified',text:p.kind==='region'?'选择具体楼栋查看':'楼门位置待核实'};
+ if (['teach-10','library','gate'].includes(p.id)) p.photo='./assets/'+p.id+'-reference.jpg';
+}
+
+export function matchesQuery(place, query) {
+ const q=query.trim();if(!q)return true;
+ const exact=q.match(/^(\d+)号(?:教学)?楼$/);
+ if(exact)return place.id==='teach-'+exact[1]||exact[1]==='4'&&place.id==='service4';
+ const normalize=text=>text.toLowerCase().replace(/学生公寓|宿舍|区|\s/g,'').replace(/号教学楼|教学楼/g,'号楼').replace(/(\d+)(号楼|栋)/g,'$1#');
+ return normalize([place.name,place.short,place.zone,categories[place.cat].name,...place.tags].join(' ')).includes(normalize(q));
+}
