@@ -156,7 +156,7 @@
  .picker-footer{padding-top:6px}
 }
 
-/* GPS mode uses a geographic road layer, independently of the 3D illustration. */
+/* GPS 2D/3D share the same WGS84 road and footprint dataset. */
 .gps-panel{position:absolute;inset:0;z-index:15;background:#f1f5ec;overflow:hidden}
 .gps-panel[hidden]{display:none}
 #gps-map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
@@ -205,3 +205,47 @@
  .mobile-menu{width:90px;min-height:44px;padding:10px 8px}.mobile-planner{width:96px;padding:10px 7px}
 }
 .gps-mode > :not(#gps-panel){visibility:hidden}
+
+#gps-scene{position:absolute;inset:0;touch-action:none}
+#gps-scene[hidden]{display:none}
+#gps-scene canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
+.geo-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.geo-label{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;line-height:1.5;padding:3px 7px;color:#254651;background:#fffff5e8;border:1px solid #b8c8bd;border-radius:5px;box-shadow:0 2px 4px #24423812}
+button.geo-label{pointer-events:auto;min-height:32px;cursor:pointer}
+.geo-building.selected{background:#fff0cf;border-color:#cd8d39;font-weight:700}
+.geo-road{background:#fffef2ab;border:0;font-size:10px;color:#596548;padding:1px 4px;box-shadow:none}
+.geo-me{color:#135d9d;border-color:#78b2e7;font-weight:700;background:white;z-index:3}
+.geo-turn{background:#fff0d8;color:#a14920;border-color:#e4ac74;font-weight:700;font-size:14px;z-index:2}
+.geo-end{color:#a34e24;border-color:#ebaa83;z-index:2}
+.gps-heading,.gps-status,.gps-map-tools,.gps-trip,.gps-controls,.gps-view-switch,.gps-attribution{z-index:2}
+.gps-view-switch{position:absolute;top:77px;left:16px;display:flex;gap:4px;padding:3px;border:1px solid #c8d6bd;border-radius:9px;background:#fffef8f5}
+.gps-view-switch button{min-height:44px;min-width:54px;padding:6px 12px;border-radius:6px;font-size:13px;color:#375d43}
+.gps-view-switch button[aria-pressed=true]{color:white;background:#1c6252}
+.gps-view-switch button:disabled,.gps-map-tools button:disabled{opacity:.45;cursor:default}
+.gps-status{top:134px}
+.gps-map-tools{top:77px}
+.gps-map-tools button[aria-pressed=true]{color:white;background:#1c6252}
+.gps-map-tools #gps-drag-mode{font-size:20px}
+.gps-heading button:last-child{min-width:58px}
+.gps-panel[data-view="2d"] #gps-map{display:block}
+@media(max-width:760px){
+ .gps-view-switch{top:65px;left:12px}.gps-view-switch button{min-height:44px;min-width:50px;padding:5px 11px}
+ .gps-status{top:120px;left:12px;right:68px;max-width:none}
+ .gps-map-tools{top:65px;right:12px}
+ .gps-trip{padding:10px;max-height:34%;bottom:94px}
+ .gps-trip-top{margin-bottom:5px;gap:5px}.gps-trip-top>strong{font-size:12px}.gps-trip-top>span{font-size:9px;padding:3px}
+ .gps-instruction{padding:7px 8px;gap:8px}.gps-instruction>span{font-size:27px}.gps-instruction strong{font-size:14px}.gps-instruction p{font-size:11px;margin-top:3px}
+ .gps-trip-actions{margin-top:7px;gap:5px}.gps-trip-actions button{font-size:12px}
+ .gps-explanation{margin-top:8px}
+ .gps-heading strong{font-size:14px}.gps-heading>span{gap:2px}.gps-heading button{padding:8px;font-size:11px}.gps-heading button:last-child{min-width:48px}
+ .gps-status small{display:none}
+ .gps-panel[data-status=outside] .gps-status small,.gps-panel[data-status=weak] .gps-status small{display:block}
+ .geo-label{font-size:11px}.geo-turn{font-size:13px}
+}
+@media(max-width:760px) and (max-height:650px){
+ .gps-instruction p,.gps-explanation{display:none}
+ .gps-trip{max-height:155px;padding:8px;bottom:90px}
+ .gps-trip-top>span{display:none}.gps-instruction strong{font-size:13px}
+ .gps-trip-actions button{min-height:44px}
+ .gps-status{padding:6px 8px}.gps-heading small{font-size:8px}
+}

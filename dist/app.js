@@ -5,7 +5,7 @@ import { roads, gates, buildingParts, nearRoad, segmentProjection } from './map-
 import { findReferenceRoute, canRoutePlace } from './routing.js';
 import { createFavorites, FAVORITES_KEY } from './favorites.js';
 import { hasObservedEntrance } from './entrances.js';
-import { initGpsUI } from './gps-ui.js?v=20261023-gps1';
+import { initGpsUI } from './gps-ui.js?v=20261023-geo3d1';
 
 const $ = id => document.getElementById(id);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -23,7 +23,7 @@ const groups=new Map(), pickables=[], labelNodes=new Map(), occupied=[], waterWa
 const up=new THREE.Vector3(0,1,0), raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
 const sceneEl=$('scene'), stage=$('map-stage');
 const gpsUI=initGpsUI({host:stage,places,isFavorite:id=>favorites.has(id)});
-$('gps-open').onclick=()=>{setMobileMenu(false);if(tourIndex>=0)stopTour();if(controls){controls.autoRotate=false;syncRotateButton();}gpsUI.open();};
+$('gps-open').onclick=()=>{setMobileMenu(false);if(tourIndex>=0)stopTour();if(controls){controls.autoRotate=false;syncRotateButton();}gpsUI.open({destinationId:selectedId});};
 
 const icons={
   gate:'<path d="M3 21V7h18v14M2 7l10-4 10 4M7 21V11h10v10M4 11h3m10 0h3"/>',
@@ -91,6 +91,7 @@ function toggleFavorite(id){
  showToast(persistent?(added?'已收藏：':'已取消收藏：')+byId.get(id).name:'收藏已更新，但浏览器未允许保存；刷新后可能丢失。');
 }
 function openPlanner({start=routeStart,end=selectedId,role}={}){
+ if(gpsUI.isOpen)$('gps-close').click();
  pickerStart=canRoutePlace(byId.get(start))?start:null;pickerEnd=canRoutePlace(byId.get(end))?end:null;
  pickerRole=role||(!pickerStart?'start':'end');pickerFavorites=false;$('picker-search').value='';
  renderPicker();if(!$('route-dialog').open)$('route-dialog').showModal();
@@ -191,7 +192,8 @@ function fitRoute(){
 }
 function selectPlace(id,{fromTour=false,move=true}={}){
   const p=byId.get(id);if(!p)return;
-  if(gpsUI.isOpen)$('gps-close').click();
+  if(gpsUI.isOpen&&!fromTour&&gpsUI.hasDestination(id)){gpsUI.chooseDestination(id);setMobileMenu(false);return;}
+  if(gpsUI.isOpen){$('gps-close').click();if(!fromTour)showToast('此地点暂无可靠坐标，已打开资料导览。');}
   if(!fromTour&&tourIndex>=0)stopTour(false);
   clearRoute();selectedId=id;renderDetail(p);setMobileMenu(false);
   document.querySelectorAll('.place-item').forEach(el=>{const on=el.dataset.place===id;el.classList.toggle('selected',on);el.setAttribute('aria-pressed',String(on));});
@@ -499,3 +501,6 @@ function frame(now){
  renderer.render(scene,camera);if(frameCount%3===0)updateLabels();
 }
 try{init();}catch(err){console.error('Campus scene could not initialize:',err);$('loading').hidden=true;$('error-panel').hidden=false;}
+
+// Start with geographic 3D; phone location is requested only by its own button.
+gpsUI.open({focus:false});
