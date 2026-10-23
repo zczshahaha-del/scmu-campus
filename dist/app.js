@@ -5,6 +5,7 @@ import { roads, gates, buildingParts, nearRoad, segmentProjection } from './map-
 import { findReferenceRoute, canRoutePlace } from './routing.js';
 import { createFavorites, FAVORITES_KEY } from './favorites.js';
 import { hasObservedEntrance } from './entrances.js';
+import { initGpsUI } from './gps-ui.js?v=20261023-gps1';
 
 const $ = id => document.getElementById(id);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -21,6 +22,8 @@ const roadLabelNodes=new Map();
 const groups=new Map(), pickables=[], labelNodes=new Map(), occupied=[], waterWaves=[];
 const up=new THREE.Vector3(0,1,0), raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
 const sceneEl=$('scene'), stage=$('map-stage');
+const gpsUI=initGpsUI({host:stage,places,isFavorite:id=>favorites.has(id)});
+$('gps-open').onclick=()=>{setMobileMenu(false);if(tourIndex>=0)stopTour();if(controls){controls.autoRotate=false;syncRotateButton();}gpsUI.open();};
 
 const icons={
   gate:'<path d="M3 21V7h18v14M2 7l10-4 10 4M7 21V11h10v10M4 11h3m10 0h3"/>',
@@ -188,6 +191,7 @@ function fitRoute(){
 }
 function selectPlace(id,{fromTour=false,move=true}={}){
   const p=byId.get(id);if(!p)return;
+  if(gpsUI.isOpen)$('gps-close').click();
   if(!fromTour&&tourIndex>=0)stopTour(false);
   clearRoute();selectedId=id;renderDetail(p);setMobileMenu(false);
   document.querySelectorAll('.place-item').forEach(el=>{const on=el.dataset.place===id;el.classList.toggle('selected',on);el.setAttribute('aria-pressed',String(on));});
@@ -210,7 +214,7 @@ $('sources-button').onclick=openSources;$('close-sources').onclick=()=>$('source
 $('sources-dialog').addEventListener('click',e=>{if(e.target===$('sources-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}});
 $('mobile-menu').onclick=()=>setMobileMenu(!$('sidebar').classList.contains('open'));
 $('error-map').onclick=openSources;$('retry-button').onclick=()=>location.reload();
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.querySelector('dialog[open]'))return;if(document.body.classList.contains('map-fullscreen')){document.body.classList.remove('map-fullscreen');$('fullscreen').setAttribute('aria-pressed','false');$('fullscreen').textContent='全屏看图';resize();}setMobileMenu(false);if(tourIndex>=0)stopTour();else clearSelection();}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.querySelector('dialog[open]'))return;if(gpsUI.isOpen){$('gps-close').click();return;}if(document.body.classList.contains('map-fullscreen')){document.body.classList.remove('map-fullscreen');$('fullscreen').setAttribute('aria-pressed','false');$('fullscreen').textContent='全屏看图';resize();}setMobileMenu(false);if(tourIndex>=0)stopTour();else clearSelection();}});
 $('favorites-toggle').onclick=()=>{favoritesOnly=!favoritesOnly;activeCategory='all';searchQuery='';$('search').value='';renderFilters();renderList();};
 $('open-planner').onclick=()=>openPlanner();$('mobile-planner').onclick=()=>openPlanner();$('close-planner').onclick=()=>$('route-dialog').close();
 for(const role of ['start','end'])$('picker-'+role).onclick=()=>{pickerRole=role;$('picker-search').value='';renderPicker();};
@@ -488,7 +492,7 @@ function init(){
  requestAnimationFrame(frame);
 }
 function frame(now){
- requestAnimationFrame(frame);if(!sceneReady||document.hidden)return;if(now-lastFrame<23)return;lastFrame=now;frameCount++;
+ requestAnimationFrame(frame);if(!sceneReady||document.hidden||gpsUI.isOpen)return;if(now-lastFrame<23)return;lastFrame=now;frameCount++;
  if(animation){const a=animation;const t=Math.min(1,(now-a.start)/a.duration);const k=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;camera.position.lerpVectors(a.fromPos,a.toPos,k);controls.target.lerpVectors(a.fromTarget,a.toTarget,k);camera.zoom=a.fromZoom+(a.toZoom-a.fromZoom)*k;camera.updateProjectionMatrix();if(t>=1)animation=null;}
  controls.update();
  if(!reducedMotion){waterWaves.forEach(l=>l.material.opacity=.22+Math.sin(now*.0006+l.userData.phase)*.1);if(selectionBeacon.visible)selectionBeacon.rotation.y=now*.0008;selectionRing.material.opacity=.65+Math.sin(now*.002)*.18;}
