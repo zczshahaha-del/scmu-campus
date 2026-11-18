@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#1c6252">
-  <meta name="description" content="旋转、缩放、点击建筑，认识中南民族大学的教学楼、图书馆和生活设施。清晰路网、校门入口、楼栋查找与24倍缩放。">
+  <meta name="description" content="在中南民族大学 3D 校园地图上查看自己的位置，搜索教学楼、图书馆和食堂，沿校内道路步行并查看转弯提示。">
   <title>遇见民大 · 3D 校园导览</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=20261023-geo3d1">
+  <link rel="stylesheet" href="./style.css?v=20261118-walk">
 </head>
 <body>
 <header class="topbar">
@@ -51,6 +51,6 @@
 </main>
 <dialog id="sources-dialog" class="sources-dialog"><div class="dialog-top"><div><p class="eyebrow">MAP & SOURCES</p><h2>从真实校园，走进三维导览</h2></div><button id="close-sources" aria-label="关闭参考地图">×</button></div><p class="source-note">本版根据学校公开校园导览图与校园全景整理，覆盖民族大道校区的主要教学与生活设施。建筑高度、外观和步道做了简化，未核验最新改造；不用于精确步行导航。校门位置按原图标注。10、15号楼门厅依据官方全景辨认，门位与门前通道为示意整理；11号楼仅核实北侧步梯入口方向，未标精确门位。橙色实线沿公开图道路，虚线表示到实景门厅的接近示意；其余楼栋仍到楼旁道路。未核实实时通行或门禁。宿舍分配、教室和服务安排请以校方最新信息为准。</p><a href="https://wfw.scuec.edu.cn/xyvr/assets/83120wfOyus/image/31c990fda8131e568b72254badc228b9v5.jpg" target="_blank" rel="noopener noreferrer" title="打开学校原始地图"><img src="./assets/campus-map.jpg" alt="中南民族大学官方校园导览图，原图以西为上方，北在右侧。" loading="lazy"></a><div class="source-links"><a href="https://wfw.scuec.edu.cn/xyvr/" target="_blank" rel="noopener noreferrer">学校官方校园全景 ↗</a><a href="https://www.scuec.edu.cn/xww/info/1002/16092.htm" target="_blank" rel="noopener noreferrer">11号楼入口文字依据（2026-05-08） ↗</a><a href="https://www.scmu.edu.cn/xxkg/xxjj.htm" target="_blank" rel="noopener noreferrer">学校简介 ↗</a><a href="https://lib.scmu.edu.cn/" target="_blank" rel="noopener noreferrer">图书馆官网 ↗</a></div><p class="source-note">实时定位的 2D/3D 地图共用 OpenStreetMap 的 WGS84 道路与 65 处建筑轮廓，建筑高度为简化示意；目前 12 处建筑可作 GPS 目的地，路线到楼旁道路。原校园资料导览图仍单独保留。手机位置只在页面内计算，未进行校园实走验证。<a href="./campus-geo.json" target="_blank" rel="noopener">查看坐标数据</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / ODbL</a>。</p><p class="source-credit">地图来源：中南民族大学官方校园全景。此页为独立制作的校园导览原型，非校方官方产品。资料查阅：2026 年 10 月。</p></dialog>
 <dialog id="route-dialog" class="route-dialog" aria-labelledby="planner-title"><div class="dialog-top"><div><p class="eyebrow">WALK THROUGH CAMPUS</p><h2 id="planner-title">这次，从哪里出发？</h2></div><button id="close-planner" aria-label="关闭路线规划" autofocus>×</button></div><div class="route-endpoints"><button id="picker-start" class="endpoint-choice" aria-pressed="true"><small>起点</small><strong>正门</strong><span>更换 ›</span></button><button id="picker-swap" aria-label="交换起点和终点">⇅</button><button id="picker-end" class="endpoint-choice" aria-pressed="false"><small>终点</small><strong>选择终点</strong><span>更换 ›</span></button></div><p id="picker-error" class="picker-error" role="alert" hidden></p><label id="picker-prompt" for="picker-search">选择地点</label><input id="picker-search" type="search" placeholder="搜索教学楼、宿舍、食堂或校门" autocomplete="off"><div class="picker-tabs"><button id="picker-all" aria-pressed="true">全部地点</button><button id="picker-favorites" aria-pressed="false">★ 收藏</button></div><div id="picker-results" class="picker-results" aria-label="可选起终点"></div><div class="picker-footer"><small>入口未核实的地点接附近道路 · 非实时导航</small><button id="picker-submit" disabled>查看路线</button></div></dialog>
-<script type="module" src="./app.js?v=20261023-geo3d1"></script>
+<script type="module" src="./app.js?v=20261118-walk"></script>
 </body>
 </html>

@@ -24,6 +24,17 @@ for(const p of [...Array.from({length:51},(_,i)=>[i*2,0]),...Array.from({length:
 assert.equal(state.status,'arrived');assert.equal(announcements.filter(t=>t.includes('左转')).length,1,'同一路口不得重复播报');assert.equal(announcements.filter(t=>t.includes('右转')).length,1);
 const atDestination=new GpsNavigator({points:[[0,0]],legs:[],lengths:[0],steps:[{kind:'arrive',progress:0,title:'到达附近道路'}],total:0});
 time+=2000;assert.equal(atDestination.update(fix([0,0]),time).status,'verifying');time+=2000;assert.equal(atDestination.update(fix([0,0]),time).status,'arrived');
+// Phones can report several fixes within a second. Confirmation must still advance.
+for (const sampledRoute of [route, atDestination.route]) {
+ const rapid = new GpsNavigator(sampledRoute);
+ const point = [0,0];
+ for(let i=0;i<4;i++){time+=500;state=rapid.update(fix(point),time);}
+ assert.equal(state.status,sampledRoute===route?'tracking':'arrived','连续半秒定位必须能确认');
+ time+=500;rapid.update(fix(point,{accuracy:80}),time);
+ time+=500;assert.equal(rapid.update(fix(point),time).status,'verifying','恢复后重新确认');
+ time+=500;assert.equal(rapid.update(fix(point),time).status,'verifying');
+ time+=500;assert.notEqual(rapid.update(fix(point),time).status,'verifying');
+}
 const uncertainTurn=new GpsNavigator(route);
 time+=2000;uncertainTurn.update(fix([90,0],{accuracy:20}),time);time+=2000;uncertainTurn.update(fix([95,0],{accuracy:20}),time);time+=2000;assert.equal(uncertainTurn.update(fix([100,19],{accuracy:20}),time).stepIndex,1,'在定位误差范围内不提前越过路口步骤');
 const cautious=new GpsNavigator(route);

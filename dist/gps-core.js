@@ -61,24 +61,29 @@ export function validateFix(position,now=Date.now()){
 }
 export const isPositionJump=(last,fix)=>!!last&&distance(last.point,fix.point)>Math.max(40,(fix.timestamp-last.timestamp)/1000*5+last.accuracy+fix.accuracy);
 export class GpsNavigator{
- constructor(route){this.route=route;this.progress=0;this.last=null;this.confirmations=0;this.offCount=0;this.arrived=false;this.acquiring=true;this.anchorProgress=0;this.announced=new Set();}
+ constructor(route){this.route=route;this.progress=0;this.last=null;this.resetConfirmation();this.offCount=0;this.arrived=false;this.acquiring=true;this.anchorProgress=0;this.announced=new Set();}
+ resetConfirmation(){this.confirmSince=null;}
+ confirm(timestamp){
+  if(this.confirmSince===null)this.confirmSince=timestamp;
+  return timestamp-this.confirmSince>=800;
+ }
  update(position,now=Date.now()){
-  const valid=validateFix(position,now);if(!valid.ok){this.confirmations=0;return {...valid,progress:this.progress};}
+  const valid=validateFix(position,now);if(!valid.ok){this.resetConfirmation();return {...valid,progress:this.progress};}
   const fix=valid.fix,last=this.last;
-  if(last&&fix.timestamp<=last.timestamp){this.confirmations=0;return {status:'stale',fix,progress:this.progress};}
-  if(isPositionJump(last,fix)){this.confirmations=0;return {status:'jump',fix,progress:this.progress};}
+  if(last&&fix.timestamp<=last.timestamp){this.resetConfirmation();return {status:'stale',fix,progress:this.progress};}
+  if(isPositionJump(last,fix)){this.resetConfirmation();return {status:'jump',fix,progress:this.progress};}
   const r=this.route,candidates=[];
   for(let i=1;i<r.points.length;i++){const snap=projectSegment(fix.point,r.points[i-1],r.points[i]);candidates.push({...snap,index:i-1,progress:r.lengths[i-1]+snap.t*(r.lengths[i]-r.lengths[i-1])});}
-  if(!candidates.length){const gap=distance(fix.point,r.points[0]);if(!last||fix.timestamp-last.timestamp>=800)this.confirmations++;this.last=fix;return {status:gap>15?'offroute':this.confirmations>=2?'arrived':'verifying',fix,progress:0,stepIndex:0,remaining:gap};}
+  if(!candidates.length){const gap=distance(fix.point,r.points[0]);this.last=fix;if(gap>15){this.resetConfirmation();return {status:'offroute',fix,progress:0};}return {status:this.confirm(fix.timestamp)?'arrived':'verifying',fix,progress:0,stepIndex:0,remaining:gap,turnDistance:gap};}
   candidates.sort((a,b)=>a.distance-b.distance||a.progress-b.progress);const best=candidates[0];
-  if(best.distance>Math.max(25,fix.accuracy+8)){this.offCount++;this.confirmations=0;return {status:this.offCount>=2?'offroute':'verifying',fix,progress:this.progress};}
-  if(candidates.some(c=>Math.abs(c.progress-best.progress)>55&&c.distance-best.distance<Math.max(6,fix.accuracy/2))){this.confirmations=0;return {status:'ambiguous',fix,progress:this.progress};}
+  if(best.distance>Math.max(25,fix.accuracy+8)){this.offCount++;this.resetConfirmation();return {status:this.offCount>=2?'offroute':'verifying',fix,progress:this.progress};}
+  if(candidates.some(c=>Math.abs(c.progress-best.progress)>55&&c.distance-best.distance<Math.max(6,fix.accuracy/2))){this.resetConfirmation();return {status:'ambiguous',fix,progress:this.progress};}
   if(!last){this.acquiring=true;this.anchorProgress=best.progress;}
-  if(last&&best.progress<this.progress-25){this.confirmations=0;return {status:'backward',fix,progress:this.progress};}
-  if(last&&best.progress-(this.acquiring?this.anchorProgress:this.progress)>Math.max(45,(fix.timestamp-last.timestamp)/1000*5+fix.accuracy+10)){this.confirmations=0;return {status:'jump',fix,progress:this.progress};}
+  if(last&&best.progress<this.progress-25){this.resetConfirmation();return {status:'backward',fix,progress:this.progress};}
+  if(last&&best.progress-(this.acquiring?this.anchorProgress:this.progress)>Math.max(45,(fix.timestamp-last.timestamp)/1000*5+fix.accuracy+10)){this.resetConfirmation();return {status:'jump',fix,progress:this.progress};}
   this.offCount=0;
-  const elapsed=last?fix.timestamp-last.timestamp:Infinity;this.last=fix;
-  if(elapsed>=800)this.confirmations++;if(this.confirmations<2)return {status:'verifying',fix,progress:this.progress};
+  this.last=fix;
+  if(!this.confirm(fix.timestamp))return {status:'verifying',fix,progress:this.progress};
   this.acquiring=false;this.progress=Math.max(this.progress,best.progress);
   const passedMargin=Math.max(7,fix.accuracy+5);let stepIndex=r.steps.findIndex(s=>s.kind!=='start'&&s.progress+passedMargin>=this.progress);if(stepIndex<0)stepIndex=r.steps.length-1;
   const step=r.steps[stepIndex],remaining=Math.max(0,r.total-this.progress),turnDistance=Math.max(0,step.progress-this.progress);

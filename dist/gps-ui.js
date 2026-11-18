@@ -1,33 +1,154 @@
-import {createGeoScene} from './geo-scene.js?v=20261023-geo3d1';
-import {createCampusGraph,findGpsRoute,GpsNavigator,LocationSession,toMeters,validateFix,isPositionJump} from './gps-core.js?v=20261023-geo3d1';
-const NS='http://www.w3.org/2000/svg';
-const svgNode=(tag,attrs={},text)=>{const n=document.createElementNS(NS,tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==undefined)n.textContent=text;return n;};
-const pathData=points=>points.map((p,i)=>(i?'L':'M')+p[0].toFixed(2)+','+(-p[1]).toFixed(2)).join(' ');
-const message={requesting:'正在获取手机位置…',verifying:'正在确认位置，自动提示稍后恢复',tracking:'定位正常 · 自动提示中',approaching:'接近路口 · 自动提示中',arrived:'已到目的楼栋附近道路',weak:'定位误差较大，自动提示已暂停',stale:'位置已过期，等待新的定位',jump:'定位出现跳动，等待位置稳定',ambiguous:'附近路线接近，等待位置更明确',offroute:'已偏离路线，请核对道路后重新规划',backward:'可能走反方向，请核对道路',outside:'当前位置不在本校区范围内',paused:'页面不可见，定位与提示已暂停',located:'定位正常 · 请选择目的地',idle:'开启手机定位，看看自己在哪里',invalid:'无法读取有效位置，正在等待定位'};
-export function initGpsUI({host,places,isFavorite}){
- const byId=new Map(places.map(p=>[p.id,p]));
- const panel=document.createElement('section');panel.id='gps-panel';panel.className='gps-panel';panel.hidden=true;panel.setAttribute('aria-label','GPS实时认路地图');
- panel.innerHTML=`<div id="gps-scene" aria-label="真实坐标校园地图"></div><svg id="gps-map" role="img" aria-label="带经纬度的校园道路地图，可拖动及双指缩放"><g id="gps-base"></g><path id="gps-route-path"/><g id="gps-route-endpoints"></g><g id="gps-marker" visibility="hidden"><circle class="gps-accuracy"/><circle class="gps-dot" r="6"/><text class="gps-marker-label">我在这里</text></g></svg><div class="gps-heading"><button id="gps-close">‹ 资料导览</button><span><strong>校园实时定位</strong><small id="gps-view-caption">3D · 真实坐标道路与楼栋</small></span><button id="gps-overview">全校</button></div><div class="gps-view-switch" role="group" aria-label="定位地图视角"><button id="gps-view-3d" aria-pressed="true">3D</button><button id="gps-view-2d" aria-pressed="false">2D 俯视</button></div><div class="gps-status"><strong id="gps-status-title" role="status"></strong><small id="gps-status-detail">定位仅在本页计算，不保存轨迹、不上传位置。</small></div><div class="gps-map-tools"><button id="gps-zoom-in" aria-label="放大定位地图">＋</button><button id="gps-zoom-out" aria-label="缩小定位地图">−</button><button id="gps-rotate" aria-label="旋转地图45度">↻</button><button id="gps-drag-mode" aria-pressed="false" aria-label="切换拖动旋转">✥</button></div><article class="gps-trip" id="gps-trip"><div class="gps-trip-top"><strong id="gps-destination">选择要去的楼栋</strong><span id="gps-auto-label">自动转弯提示</span></div><div class="gps-instruction"><span id="gps-turn-symbol" aria-hidden="true">⌖</span><div><strong id="gps-turn-title" aria-live="polite">先开启定位，再选择目的地</strong><p id="gps-turn-detail">已核对坐标的建筑可自动认路；路线到楼旁道路，入口请现场核对。</p></div></div><div class="gps-trip-actions"><button id="gps-choose">选择目的地</button><button id="gps-replan" hidden>重新规划</button><button id="gps-fit-route" hidden>看全程</button></div><details class="gps-explanation"><summary>定位范围与使用说明</summary><p>位置由手机浏览器提供。设备误差超过 25 米、位置过期、跳动或偏离路线时，暂停自动提示。保持页面在前台；锁屏或切换应用期间暂停，返回后重新确认位置。</p><p>2D 与 3D 共用 OpenStreetMap 的 WGS84 道路和 65 处建筑轮廓；楼高为简化示意。蓝点是手机报告的位置，淡蓝圈表示定位误差，橙线沿校内道路，蓝色虚线仅提示当前位置距路线的间隔。目前 12 处建筑可作定位目的地，路线到楼旁道路。未核实楼门和实时通行，仍需校园实走验证。</p><p>定位只在本页计算，不保存轨迹、不上传坐标。首次使用请允许浏览器定位；内置浏览器不支持时，用手机 Safari / Chrome 打开本网址。</p><a href="./campus-geo.json" target="_blank" rel="noopener">查看坐标数据与来源 ↗</a></details></article><div class="gps-controls"><button id="gps-enable" aria-pressed="false">⌖ 开启定位</button><button id="gps-follow" aria-pressed="true">跟随位置</button><button id="gps-voice" aria-pressed="false">语音关</button></div><a class="gps-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>`;
- host.append(panel);
- const dialog=document.createElement('dialog');dialog.className='route-dialog gps-destination-dialog';dialog.id='gps-destination-dialog';dialog.setAttribute('aria-labelledby','gps-picker-title');
- dialog.innerHTML=`<div class="dialog-top"><div><p class="eyebrow">FROM MY LOCATION</p><h2 id="gps-picker-title">从当前位置出发</h2></div><button id="gps-picker-close" aria-label="关闭定位目的地选择" autofocus>×</button></div><p class="gps-picker-note">12 处已匹配建筑 · 路线到楼旁道路</p><label for="gps-search">搜索定位目的地</label><input id="gps-search" type="search" placeholder="试试“10号楼”“图书馆”" autocomplete="off"><button id="gps-favorites" class="gps-favorites" aria-pressed="false">★ 只看收藏</button><div id="gps-destinations" class="picker-results"></div>`;
- document.body.append(dialog);
- const $=id=>document.getElementById(id),map=$('gps-map'),base=$('gps-base'),marker=$('gps-marker');
- let data,graph,geoScene,viewMode='3d',rotating=false,loadPromise,session,rawPosition=null,fix=null,route=null,nav=null,destinationId=null,wanted=false,following=true,voice=false,onlyFavorites=false,ticker=null,status='idle',view=null,drag=null,pinch=null,lastAnnouncement='',closed=true;
- const pointers=new Map();
- function setStatus(next,detail){geoScene?.refresh();status=next;const title=message[next]||next;if($('gps-status-title').textContent!==title)$('gps-status-title').textContent=title;$('gps-status-detail').textContent=detail??(fix?`设备报告误差约 ±${Math.ceil(fix.accuracy)} 米 · ${Math.max(0,Math.floor((Date.now()-fix.timestamp)/1000))} 秒前更新`:'定位仅在本页计算，不保存轨迹、不上传位置。');panel.dataset.status=next;if(!['tracking','approaching','arrived'].includes(next))geoScene?.setTurn(null);if(fix&&['weak','stale','jump','ambiguous','paused'].includes(next))geoScene?.setPosition(fix,next==='weak'?'weak':'stale');if(route&&!['tracking','approaching','arrived'].includes(next)){$('gps-auto-label').textContent='自动提示暂停';$('gps-turn-symbol').textContent='⌖';$('gps-turn-title').textContent=message[next]||next;$('gps-turn-detail').textContent='位置稳定后继续自动提示；偏离路线时请核对道路，再重新规划。';}}
+import {createGeoScene} from './geo-scene.js?v=20261118-walk';
+import {createCampusGraph, findGpsRoute, GpsNavigator, LocationSession, toMeters, validateFix, isPositionJump} from './gps-core.js?v=20261118-walk';
+
+const NS = 'http://www.w3.org/2000/svg';
+function svgNode(tag, attrs = {}, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+const pathData = points => points.map(([x,y],i) => (i ? 'L' : 'M') + x.toFixed(2) + ',' + (-y).toFixed(2)).join(' ');
+const messages = {
+  idle:'未开启定位', requesting:'正在获取手机位置…', verifying:'正在确认位置…', located:'已定位',
+  tracking:'定位正常', approaching:'接近路口', arrived:'已到达楼旁道路', weak:'位置误差较大',
+  stale:'位置已过期', jump:'位置发生跳动', ambiguous:'附近有多条相邻道路', offroute:'已偏离路线',
+  backward:'可能走反方向', outside:'当前位置在校区外', paused:'已暂停定位', invalid:'位置暂不可用',
+  denied:'定位权限未开启', unavailable:'暂时无法获取位置', timeout:'定位超时，正在重试',
+  unsupported:'浏览器不支持定位', disconnected:'附近没有可连通的道路', loading:'正在加载校园地图…', error:'地图加载失败'
+};
+const hints = {
+  requesting:'请允许浏览器使用你的位置。', verifying:'正在用连续定位确认方向。', weak:'请移到开阔处，位置稳定后继续提示。',
+  stale:'请保持页面打开，等待手机更新位置。', jump:'等待位置稳定后再提示转弯。', ambiguous:'请沿实际道路前行，等手机确认位置。',
+  offroute:'核对身边路名，再从当前位置重新规划。', backward:'请核对前进方向和路名。', outside:'抵达民族大道校区后可以开始校内导航。',
+  paused:'回到页面后会重新确认位置。', denied:'请在浏览器的站点设置中允许定位，再点重试。',
+  unsupported:'请用手机 Safari 或 Chrome 打开此链接。', unavailable:'请检查系统定位，或移到室外。',
+  disconnected:'请靠近校内道路后再试。', timeout:'请保持页面打开并检查系统定位。', invalid:'请等待手机更新位置。'
+};
+const meters = n => n < 5 ? Math.ceil(Math.max(0,n)) : Math.round(n/5)*5;
+
+export function initGpsUI({host, places, isFavorite, toggleFavorite, onGuide}) {
+  const byId = new Map(places.map(p => [p.id,p]));
+  const panel = document.createElement('section');
+  panel.id='gps-panel';
+  panel.className='gps-panel';
+  panel.hidden=true;
+  panel.setAttribute('aria-label','校园步行导航');
+  panel.innerHTML = `
+    <div class="walk-atlas" id="walk-atlas">
+      <div id="gps-scene" aria-label="真实坐标校园地图"></div>
+      <svg id="gps-map" hidden role="img" aria-label="校园俯视图，蓝点为手机位置，橙线为步行路线">
+        <g id="gps-base"></g><path id="gps-route-path"/><g id="gps-route-endpoints"></g>
+        <g id="gps-map-turn" visibility="hidden"><circle r="8"/><text></text></g>
+        <g id="gps-marker" visibility="hidden"><circle class="gps-accuracy"/><circle class="gps-dot" r="6"/><text class="gps-marker-label">我在这里</text></g>
+      </svg>
+      <div class="walk-top">
+        <button class="walk-search" id="gps-find" disabled><span aria-hidden="true">⌕</span> 搜索教学楼、图书馆、食堂</button>
+        <div class="walk-instruction" id="gps-instruction" hidden>
+          <span id="gps-turn-symbol" aria-hidden="true"></span><div><small id="gps-auto-label">下一步</small>
+          <strong id="gps-turn-title" role="status"></strong><p id="gps-turn-detail"></p></div>
+        </div>
+      </div>
+      <div class="walk-tools" aria-label="地图操作">
+        <button id="gps-dimension" aria-label="切换到2D俯视" disabled>2D</button>
+        <button id="gps-follow" aria-label="显示我的位置" disabled><span aria-hidden="true">⌖</span><small>位置</small></button>
+        <button id="gps-options" aria-label="更多地图工具">•••</button>
+      </div>
+      <div class="walk-credit"><span id="gps-status-title" role="status"></span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
+    </div>
+    <section class="walk-sheet" aria-label="目的地与导航操作">
+      <div class="walk-dest-row"><div><small id="gps-trip-label">目的地</small><h2 id="gps-destination">选择目的地</h2></div>
+        <button id="gps-star" class="walk-star" aria-pressed="false" hidden>☆ 收藏</button></div>
+      <p id="gps-summary">路线到楼旁道路，入口请核对门牌。</p>
+      <div class="walk-actions"><button id="gps-choose" disabled>更换地点</button><button id="gps-action" class="walk-primary" disabled>开始导航 →</button></div>
+    </section>`;
+  host.append(panel);
+  const dialog=document.createElement('dialog');
+  dialog.className='route-dialog gps-destination-dialog';dialog.id='gps-destination-dialog';dialog.setAttribute('aria-labelledby','gps-picker-title');
+  dialog.innerHTML=`<div class="dialog-top"><h2 id="gps-picker-title">选择目的地</h2><button id="gps-picker-close" aria-label="关闭地点选择">×</button></div>
+    <label for="gps-search">楼号或地点名</label><input id="gps-search" type="search" placeholder="例如 10号楼、图书馆" autocomplete="off">
+    <button id="gps-favorites" class="gps-favorites" aria-pressed="false">☆ 只看收藏</button><div id="gps-destinations" class="picker-results"></div>`;
+  const options=document.createElement('dialog');
+  options.className='route-dialog walk-options';options.setAttribute('aria-labelledby','walk-tools-title');
+  options.innerHTML=`<div class="dialog-top"><h2 id="walk-tools-title">地图工具</h2><button id="gps-options-close" aria-label="关闭地图工具">×</button></div>
+    <div class="walk-options-grid"><button id="gps-zoom-in">＋ 放大</button><button id="gps-zoom-out">− 缩小</button><button id="gps-overview">全校视野</button><button id="gps-rotate">旋转 45°</button><button id="gps-drag-mode" aria-pressed="false">拖动旋转</button><button id="gps-voice" aria-pressed="false">语音提示关</button><button id="gps-enable" aria-pressed="false">开启定位</button><button id="gps-close">资料导览</button></div>
+    <p>位置只在这台设备上计算。请保持页面在前台，锁屏或切换应用会暂停定位。蓝点是手机位置，淡蓝圈表示误差。定位误差超过 25 米时暂停转弯提示。</p>
+    <p>12 处目的地已匹配地图坐标。路线沿公开道路到楼旁，楼高为示意。更多宿舍、校门和入口资料可在「资料导览」查看。 <a href="./campus-geo.json" target="_blank" rel="noopener">坐标来源 ↗</a></p>`;
+  document.body.append(dialog, options);
+  const $=id=>document.getElementById(id), atlas=$('walk-atlas'), map=$('gps-map'),base=$('gps-base'),marker=$('gps-marker');
+  let data,graph,geoScene,viewMode='3d',rotating=false,loadPromise,session;
+  let rawPosition=null,fix=null,trusted=null,route=null,nav=null,destinationId='library';
+  let walking=false,wanted=false,following=true,voice=false,onlyFavorites=false,ticker=null,status='idle',closed=true;
+  let view=null,drag=null,pinch=null,stepState=null,showingRoute=false;
+  const pointers=new Map();
+
+  function renderUI() {
+    const place=byId.get(destinationId), active=walking&&stepState&&['tracking','approaching','arrived'].includes(status);
+    const ready=!!data, retry=walking&&!wanted;
+    panel.dataset.status=status;
+    panel.dataset.walking=String(walking);
+    $('gps-find').hidden=walking;
+    $('gps-instruction').hidden=!walking;
+    $('gps-find').disabled=!ready;
+    $('gps-follow').disabled=!ready;
+    $('gps-status-title').textContent=messages[status]??status;
+    $('gps-destination').textContent=place?.name||'选择目的地';
+    $('gps-trip-label').textContent=walking?'步行导航 · 目的地':'目的地';
+    $('gps-star').hidden=!place||!ready;
+    const saved=place&&isFavorite(place.id);
+    $('gps-star').setAttribute('aria-pressed',String(!!saved));
+    $('gps-star').textContent=saved?'★ 已收藏':'☆ 收藏';
+    $('gps-star').setAttribute('aria-label',(saved?'取消收藏':'收藏')+(place?.name||'目的地'));
+    const distance=active?stepState.remaining:route?.total;
+    $('gps-summary').textContent=!walking&&hints[status]&&status!=='requesting'?hints[status]:(Number.isFinite(distance)?(walking?'剩余约 ':'从我的位置步行约 ')+meters(distance)+' 米 · ':'')+(place?'终点在楼旁道路，请核对入口。':'选择楼栋后可从当前位置出发。');
+    $('gps-choose').disabled=!ready;
+    $('gps-choose').textContent=walking?(route?(showingRoute?'回到我的位置':'看全程'):'更换地点'):'更换地点';
+    $('gps-action').disabled=!ready||!place;
+    $('gps-action').textContent=retry?'重试定位':walking?'结束导航':'开始导航 →';
+    $('gps-enable').textContent=wanted?'停止定位':'开启定位';
+    $('gps-enable').setAttribute('aria-pressed',String(wanted));
+    $('gps-follow').setAttribute('aria-pressed',String(following&&wanted));
+    $('gps-dimension').disabled=!geoScene;
+    $('gps-dimension').textContent=geoScene?(viewMode==='3d'?'2D':'3D'):'2D';
+    $('gps-dimension').setAttribute('aria-label',!geoScene?'当前为2D俯视':viewMode==='3d'?'切换到2D俯视':'切换到3D视角');
+    $('gps-rotate').disabled=$('gps-drag-mode').disabled=viewMode!=='3d';
+    if(!walking)return;
+    const step=active?route.steps[stepState.stepIndex]:null;
+    const actions={left:'左转',right:'右转',straight:'直行',uturn:'掉头',arrive:'到达'};
+    $('gps-auto-label').textContent=status==='arrived'?'到达目的地':active?'下一步':'定位状态';
+    $('gps-turn-symbol').textContent=step?.symbol||'⌖';
+    $('gps-turn-title').textContent=!active?messages[status]||status:status==='arrived'?'已到楼旁道路':
+      (stepState.turnDistance<3?'就在前方':'约 '+meters(stepState.turnDistance)+' 米后')+actions[step.kind];
+    $('gps-turn-detail').textContent=!active?(hints[status]||'位置稳定后会自动更新。'):step.kind==='arrive'?'请按现场门牌确认入口':step.title.replace(/^(左转|右转|直行|掉头)进入/,'进入');
+    if(status==='offroute'||status==='disconnected')$('gps-choose').textContent='重新规划';
+    if(retry)$('gps-choose').textContent='退出导航';
+  }
+  function setStatus(next) {
+    status=next;
+    if(!['approaching','tracking','arrived'].includes(next)) {
+      stepState=null;
+      showTurn(null);
+    }
+    if(fix&&['stale','jump','paused','unavailable','timeout'].includes(next)&&graph?.contains(fix.point)){
+      marker.dataset.quality='stale';
+      geoScene?.setPosition(fix,'stale');
+    }
+    renderUI();
+  }
+  function refreshFavorite(){renderUI();if(dialog.open)renderDestinations();}
  function setView(box){view={...box};map.setAttribute('viewBox',`${view.x} ${view.y} ${view.w} ${view.h}`);updateMarker();}
- function fit(points){geoScene?.fit(points);const box=panel.getBoundingClientRect(),ratio=box.width/Math.max(1,box.height),xs=points.map(p=>p[0]),ys=points.map(p=>-p[1]);let w=Math.max(130,Math.max(...xs)-Math.min(...xs)+100),h=Math.max(180,Math.max(...ys)-Math.min(...ys)+150);h*=1.35;w=Math.max(w,h*ratio);h=Math.max(h,w/ratio);setView({x:(Math.min(...xs)+Math.max(...xs)-w)/2,y:(Math.min(...ys)+Math.max(...ys)-h)/2+h*.11,w,h});}
- function follow(){if(!fix||!graph?.contains(fix.point))return;geoScene?.follow(fix.point);const r=panel.getBoundingClientRect(),w=260,h=w*r.height/Math.max(1,r.width);setView({x:fix.point[0]-w/2,y:-fix.point[1]-h*.35,w,h});}
+ function fit(points){geoScene?.fit(points);const box=atlas.getBoundingClientRect(),ratio=box.width/Math.max(1,box.height),xs=points.map(p=>p[0]),ys=points.map(p=>-p[1]);let w=Math.max(130,Math.max(...xs)-Math.min(...xs)+100),h=Math.max(180,Math.max(...ys)-Math.min(...ys)+150);h*=1.35;w=Math.max(w,h*ratio);h=Math.max(h,w/ratio);setView({x:(Math.min(...xs)+Math.max(...xs)-w)/2,y:(Math.min(...ys)+Math.max(...ys)-h)/2+-h*.04,w,h});}
+ function follow(){if(!fix||!graph?.contains(fix.point))return;geoScene?.follow(fix.point);const r=atlas.getBoundingClientRect(),w=260,h=w*r.height/Math.max(1,r.width);setView({x:fix.point[0]-w/2,y:-fix.point[1]-h*.55,w,h});}
  function setFollowing(on){following=on;$('gps-follow').setAttribute('aria-pressed',String(on));if(on)follow();}
  function zoom(factor){if(!view)return;setFollowing(false);if(geoScene){geoScene.zoom(factor);return;}const w=Math.max(80,Math.min(2600,view.w*factor)),h=w*view.h/view.w;setView({x:view.x+(view.w-w)/2,y:view.y+(view.h-h)/2,w,h});}
  function updateMarker(){
-  if(!view)return;const unit=view.w/Math.max(1,panel.getBoundingClientRect().width);
+  if(!view)return;const unit=view.w/Math.max(1,atlas.getBoundingClientRect().width);
   marker.querySelector('.gps-dot').setAttribute('r',6*unit);const label=marker.querySelector('text');label.setAttribute('x',10*unit);label.setAttribute('y',-11*unit);label.setAttribute('font-size',12*unit);label.setAttribute('stroke-width',3*unit);
   const dot=marker.querySelector('.gps-dot');dot.setAttribute('stroke-width',2.5*unit);
   const boxes=[];
   const allLabels=[...base.querySelectorAll('text')].sort((a,b)=>Number(b.dataset.place===destinationId)-Number(a.dataset.place===destinationId)||Number(b.classList.contains('gps-building-name'))-Number(a.classList.contains('gps-building-name')));
   for(const label of allLabels){const building=label.classList.contains('gps-building-name'),size=building?11:10,x=Number(label.getAttribute('x')),y=Number(label.getAttribute('y')),w=label.textContent.length*size*unit,h=15*unit;label.style.fontSize=size*unit+'px';label.style.strokeWidth=3*unit+'px';const r={l:x-w/2,r:x+w/2,t:y-h,b:y+4*unit};const off=r.r<view.x||r.l>view.x+view.w||r.b<view.y||r.t>view.y+view.h;const crowded=boxes.some(b=>r.l<b.r&&r.r>b.l&&r.t<b.b&&r.b>b.t);const show=!off&&(!crowded||label.dataset.place===destinationId);label.style.display=show?'block':'none';if(show)boxes.push(r);}
+  const turn=$('gps-map-turn');turn.querySelector('circle').setAttribute('r',10*unit);turn.querySelector('text').setAttribute('font-size',14*unit);
   const endpoints=$('gps-route-endpoints');endpoints.querySelectorAll('circle').forEach(c=>{c.setAttribute('r',6*unit);c.setAttribute('stroke-width',2*unit);});
  }
  function drawMap(){
@@ -41,85 +162,239 @@ export function initGpsUI({host,places,isFavorite}){
   for(const [id,destination]of Object.entries(data.destinations)){const p=toMeters(destination.geo),name=byId.get(id)?.short||byId.get(id)?.name||id;const text=svgNode('text',{x:p[0],y:-p[1],class:'gps-building-name'},name);text.dataset.place=id;base.append(text);}
   fit(data.boundary.map(toMeters));
  }
- async function load(){
-  if(data)return;if(!loadPromise)loadPromise=fetch(new URL('./campus-geo.json',import.meta.url)).then(r=>{if(!r.ok)throw Error('地图数据未加载');return r.json();}).then(value=>{data=value;graph=createCampusGraph(data);try{geoScene=createGeoScene({host:$('gps-scene'),data,places,onInteraction:()=>setFollowing(false),onDestination:chooseDestination,onUnavailable:()=>{geoScene=null;$('gps-scene').hidden=true;map.style.display='block';setMode('2d');setStatus('3D 画面暂不可用，已切换为同坐标的2D地图');}});}catch{$('gps-scene').hidden=true;}map.style.display=geoScene?'none':'block';geoScene?.activate();drawMap();setMode(geoScene?'3d':'2d');}).catch(e=>{loadPromise=null;throw e;});await loadPromise;
- }
- function speak(text){if(!voice||!text||closed||document.hidden||text===lastAnnouncement)return;lastAnnouncement=text;const utterance=new SpeechSynthesisUtterance(text);utterance.lang='zh-CN';utterance.rate=.95;speechSynthesis.cancel();speechSynthesis.speak(utterance);}
- function updatePosition(position){
-  if(!wanted||closed||document.hidden)return;
-  const valid=validateFix(position),next=valid.fix;
-  // Stale callbacks never replace a newer displayed position.
-  if(!next||next.timestamp>(Date.now()+2000)||fix&&next.timestamp<fix.timestamp){if(nav)nav.confirmations=0;marker.dataset.quality='stale';setStatus(valid.status==='stale'?'stale':'invalid');return;}
-  if(valid.ok&&isPositionJump(fix,next)){if(nav)nav.confirmations=0;setStatus('jump');return;}
-  const navigationState=valid.ok&&nav&&graph.contains(next.point)?nav.update(position):null;
-  if(navigationState?.status==='jump'){setStatus('jump');return;}
-  rawPosition=position;fix=next;
-  if(!graph.contains(fix.point)){if(nav)nav.confirmations=0;marker.setAttribute('visibility','hidden');geoScene?.setPosition(null);setStatus('outside',`设备报告误差约 ±${Math.ceil(fix.accuracy)} 米。仅提供民族大道校区内认路；到校后重新定位。`);return;}
-  marker.setAttribute('visibility','visible');marker.setAttribute('transform',`translate(${fix.point[0]},${-fix.point[1]})`);marker.querySelector('.gps-accuracy').setAttribute('r',Math.max(2,fix.accuracy));marker.dataset.quality=valid.ok?'good':valid.status==='stale'?'stale':'weak';geoScene?.setPosition(fix,marker.dataset.quality);
-  if(following&&valid.ok)follow();
-  if(!valid.ok){nav&&(nav.confirmations=0);setStatus(valid.status);return;}
-  if(destinationId&&!route){plan();return;}
-  if(nav){renderNavigation(navigationState||{status:'verifying'});}else setStatus('located','位置已显示。选择目的地后，路线与转弯提示会自动更新。设备报告误差约 ±'+Math.ceil(fix.accuracy)+' 米。');
- }
- function renderNavigation(state){
-  setStatus(state.status);if(state.stepIndex===undefined||state.status==='verifying')return;
-  const step=route.steps[state.stepIndex];geoScene?.setTurn(state.status==='approaching'&&step.kind!=='arrive'?{point:route.points[step.pointIndex],symbol:step.symbol}:null);$('gps-turn-symbol').textContent=state.status==='arrived'?'◎':state.status==='approaching'?step.symbol:'↑';
-  $('gps-turn-title').textContent=state.status==='arrived'?'已到楼旁道路，请核对入口':state.status==='approaching'?(step.kind==='arrive'?'即将到达楼栋附近':'前方'+step.title):`沿${state.road}前行`;
-  $('gps-turn-detail').textContent=state.status==='arrived'?'楼门位置和开放情况请按现场门牌核对。':`下一步：${step.title} · 路线剩余约 ${Math.max(10,Math.round(state.remaining/10)*10)} 米（公开道路估算）`;
-  $('gps-auto-label').textContent=state.status==='arrived'?'已到达':`自动提示 · ${state.stepIndex+1}/${route.steps.length}`;
-  speak(state.announcement);
- }
- function clearTrip(){route=null;nav=null;geoScene?.setRoute(null);geoScene?.choose(destinationId);$('gps-destination').textContent=destinationId?byId.get(destinationId).name+' · 附近道路':'选择要去的楼栋';$('gps-turn-title').textContent=destinationId?'等待校内定位后规划路线':'先开启定位，再选择目的地';$('gps-turn-detail').textContent='GPS 路线到已匹配建筑附近道路；位置稳定后自动提示转弯。';$('gps-turn-symbol').textContent='⌖';$('gps-auto-label').textContent='自动转弯提示';$('gps-route-path').removeAttribute('d');$('gps-route-endpoints').replaceChildren();$('gps-replan').hidden=true;$('gps-fit-route').hidden=true;}
- function plan(){
-  if(!destinationId||!rawPosition||!validateFix(rawPosition).ok||!graph.contains(fix.point)){setStatus(!wanted?'idle':fix&&!graph.contains(fix.point)?'outside':'requesting');return;}
-  const next=findGpsRoute(graph,[fix.longitude,fix.latitude],destinationId);
-  if(!next){clearTrip();setStatus('当前位置附近路网未连通，请靠近校内道路后重新规划');$('gps-replan').hidden=false;return;}
-  route=next;geoScene?.setRoute(route);geoScene?.choose(destinationId);nav=new GpsNavigator(route);lastAnnouncement='';$('gps-route-path').setAttribute('d',pathData(route.points));$('gps-route-endpoints').replaceChildren(svgNode('circle',{cx:route.points[0][0],cy:-route.points[0][1],class:'gps-origin'}),svgNode('circle',{cx:route.points.at(-1)[0],cy:-route.points.at(-1)[1],class:'gps-destination-dot'}));
-  $('gps-destination').textContent=byId.get(destinationId).name+' · 附近道路';$('gps-replan').hidden=false;$('gps-fit-route').hidden=false;$('gps-auto-label').textContent='自动提示已开启';$('gps-turn-title').textContent=route.points.length<2?'正在确认是否已到楼旁道路':route.steps[0]?.title||'已接近目的地';$('gps-turn-detail').textContent='正在确认位置；沿途路口会自动提示，无需点击下一步。';
-  renderNavigation(nav.update(rawPosition));updateMarker();setFollowing(true);
- }
- function enable(){
-  if(!data){setStatus('地图尚未就绪，请稍后重试');return;}if(wanted){stop();return;}
-  wanted=true;rawPosition=null;fix=null;if(nav){nav.confirmations=0;nav.last=null;}setStatus('requesting');$('gps-enable').textContent='停止定位';$('gps-enable').setAttribute('aria-pressed','true');
-  let provider;try{provider=navigator.geolocation;}catch{}
-  session=new LocationSession({geolocation:provider,onPosition:updatePosition,onError:e=>{if(nav)nav.confirmations=0;marker.dataset.quality='stale';if(e.code===1||e.code===0){wanted=false;fix=null;rawPosition=null;marker.setAttribute('visibility','hidden');geoScene?.setPosition(null);clearInterval(ticker);ticker=null;$('gps-enable').textContent='⌖ 重新定位';$('gps-enable').setAttribute('aria-pressed','false');setStatus(e.code===1?'定位权限未开启':'此浏览器暂不支持定位','请在浏览器站点设置中允许定位，再点“重新定位”。也可用手机 Safari / Chrome 打开本网址。');}else setStatus(e.code===3?'定位暂时超时，正在等待下一次位置':e.code===2?'暂时获取不到位置，请到室外或检查系统定位':'此浏览器不支持定位，请在手机 Safari / Chrome 打开本网址');}});
-  session.start();clearInterval(ticker);if(!wanted)return;ticker=setInterval(()=>{if(wanted&&!document.hidden&&fix&&Date.now()-fix.timestamp>10000){if(nav)nav.confirmations=0;marker.dataset.quality='stale';setStatus('stale');}},2000);
- }
- function stop(){
-  wanted=false;session?.stop();clearInterval(ticker);ticker=null;fix=null;rawPosition=null;marker.setAttribute('visibility','hidden');geoScene?.setPosition(null);if(nav){nav.confirmations=0;nav.last=null;}
-  $('gps-enable').textContent='⌖ 开启定位';$('gps-enable').setAttribute('aria-pressed','false');$('gps-auto-label').textContent='自动提示已停止';setStatus('定位已停止','点“开启定位”可继续；位置未保存，也未上传。');if('speechSynthesis' in window)speechSynthesis.cancel();
- }
- function renderDestinations(){
-  const query=$('gps-search').value.trim().toLowerCase();$('gps-destinations').replaceChildren();
-  const matched=places.filter(p=>data.destinations[p.id]&&(!onlyFavorites||isFavorite(p.id))&&[p.name,p.short,...p.tags].join(' ').toLowerCase().replace('教学','').includes(query.replace('教学',''))).sort((a,b)=>Number(isFavorite(b.id))-Number(isFavorite(a.id))||(b.priority||0)-(a.priority||0));
-  for(const p of matched){const b=document.createElement('button');b.className='picker-result';b.setAttribute('aria-label','定位导航到'+p.name);const copy=document.createElement('span'),name=document.createElement('strong'),note=document.createElement('small');name.textContent=p.name;note.textContent='GPS 已匹配建筑 · 终点为附近道路';copy.append(name,note);b.append(copy);if(isFavorite(p.id)){const star=document.createElement('span');star.textContent='★';b.append(star);}b.onclick=()=>{dialog.close();chooseDestination(p.id);};$('gps-destinations').append(b);}
-  if(!matched.length){const p=document.createElement('p');p.className='empty';p.textContent=onlyFavorites?'收藏中暂无匹配的 GPS 目的地。':'此地点的 GPS 坐标尚未核实，可在资料导览中查找。';$('gps-destinations').append(p);}
- }
- function chooseDestination(id){
-  if(!data?.destinations[id])return false;destinationId=id;clearTrip();geoScene?.choose(id);
-  $('gps-destination').textContent=byId.get(id).name+' · 附近道路';
-  if(wanted)plan();else{$('gps-turn-title').textContent='开启定位后，从当前位置出发';$('gps-turn-detail').textContent='收到校内位置后自动规划到 '+byId.get(id).name+' 附近道路。';geoScene?.fit([toMeters(data.destinations[id].geo),...data.buildings.find(b=>b.id===data.destinations[id].osmWay).p.map(toMeters)]);}
-  return true;
- }
- function setMode(next){
-  viewMode=geoScene?next:'2d';panel.dataset.view=viewMode;geoScene?.setMode(viewMode);
-  $('gps-view-3d').disabled=!geoScene;for(const mode of ['3d','2d'])$('gps-view-'+mode).setAttribute('aria-pressed',String(viewMode===mode));
-  $('gps-view-caption').textContent=viewMode==='3d'?'3D · 真实坐标道路与楼栋':'2D 俯视 · 同一定位与路线';
-  $('gps-rotate').disabled=viewMode!=='3d';$('gps-drag-mode').disabled=viewMode!=='3d';if(following&&fix)follow();
- }
- $('gps-view-3d').onclick=()=>setMode('3d');$('gps-view-2d').onclick=()=>setMode('2d');
- $('gps-rotate').onclick=()=>{setFollowing(false);geoScene?.rotate();};
- $('gps-drag-mode').onclick=()=>{rotating=!rotating;geoScene?.setRotating(rotating);$('gps-drag-mode').setAttribute('aria-pressed',String(rotating));$('gps-drag-mode').textContent=rotating?'↻':'✥';$('gps-drag-mode').setAttribute('aria-label',rotating?'切换拖动平移':'切换拖动旋转');};
- $('gps-close').onclick=()=>{closed=true;stop();geoScene?.deactivate();destinationId=null;clearTrip();panel.hidden=true;host.classList.remove('gps-mode');document.getElementById('gps-open')?.focus({preventScroll:true});};
- $('gps-enable').onclick=enable;$('gps-follow').onclick=()=>setFollowing(!following);$('gps-zoom-in').onclick=()=>zoom(.7);$('gps-zoom-out').onclick=()=>zoom(1/.7);$('gps-overview').onclick=()=>{if(!data)return;setFollowing(false);fit(data.boundary.map(toMeters));};$('gps-fit-route').onclick=()=>{if(route){setFollowing(false);fit(route.points);}};$('gps-replan').onclick=plan;
- $('gps-choose').onclick=()=>{if(!data)return;onlyFavorites=false;$('gps-favorites').setAttribute('aria-pressed','false');$('gps-search').value='';renderDestinations();dialog.showModal();};$('gps-picker-close').onclick=()=>dialog.close();$('gps-search').oninput=renderDestinations;$('gps-favorites').onclick=()=>{onlyFavorites=!onlyFavorites;$('gps-favorites').setAttribute('aria-pressed',String(onlyFavorites));renderDestinations();};
- $('gps-voice').disabled=!('speechSynthesis' in window);$('gps-voice').onclick=()=>{voice=!voice;$('gps-voice').textContent=voice?'语音开':'语音关';$('gps-voice').setAttribute('aria-pressed',String(voice));lastAnnouncement='';if(voice)speak('语音转弯提示已开启');else speechSynthesis.cancel();};
- document.addEventListener('visibilitychange',()=>{if(closed||!wanted)return;if(document.hidden){session?.stop();if(nav)nav.confirmations=0;setStatus('paused');if('speechSynthesis'in window)speechSynthesis.cancel();}else{setStatus('requesting');session?.start();}});
- window.addEventListener('pagehide',stop);
+  function showTurn(step) {
+    const turn=$('gps-map-turn');
+    const point=step&&route?.points[step.pointIndex];
+    turn.setAttribute('visibility',point?'visible':'hidden');
+    if(point){
+      turn.setAttribute('transform',`translate(${point[0]},${-point[1]})`);
+      turn.querySelector('text').textContent=step.symbol;
+    }
+    geoScene?.setTurn(point?{point,symbol:step.symbol}:null);
+  }
+  function setMode(mode) {
+    viewMode=geoScene?mode:'2d';
+    panel.dataset.view=viewMode;
+    geoScene?.setMode(viewMode);
+    map.hidden=!!geoScene;
+    map.style.display=geoScene?'none':'block';
+    if(showingRoute&&route)fit(route.points);
+    else if(following&&fix)follow();
+    renderUI();
+  }
+  async function load(){
+    if(data)return;
+    if(!loadPromise)loadPromise=fetch(new URL('./campus-geo.json',import.meta.url)).then(async response=>{
+      if(!response.ok)throw Error('无法加载地图');
+      const next=await response.json();
+      graph=createCampusGraph(next);
+      data=next;
+      try {
+        geoScene=createGeoScene({host:$('gps-scene'),data,places,
+          onInteraction:()=>{showingRoute=false;setFollowing(false);renderUI();},
+          onDestination:chooseDestination,
+          onUnavailable:()=>{
+            geoScene=null;$('gps-scene').hidden=true;setMode('2d');
+            if(!fix&&!route)fit(data.boundary.map(toMeters));
+          }
+        });
+      } catch {$('gps-scene').hidden=true;}
+      if(!closed)geoScene?.activate();
+      drawMap();setMode(geoScene?'3d':'2d');
+    }).catch(error=>{data=null;loadPromise=null;throw error;});
+    await loadPromise;
+  }
+  function clearRoute() {
+    route=null;nav=null;stepState=null;showingRoute=false;
+    geoScene?.setRoute(null);showTurn(null);
+    $('gps-route-path').removeAttribute('d');$('gps-route-endpoints').replaceChildren();
+  }
+  function buildRoute(){
+    if(!destinationId||!rawPosition||!validateFix(rawPosition).ok||!graph.contains(fix.point))return false;
+    const next=findGpsRoute(graph,[fix.longitude,fix.latitude],destinationId);
+    clearRoute();
+    if(!next){setStatus('disconnected');return false;}
+    route=next;
+    if(walking)nav=new GpsNavigator(route);
+    geoScene?.setRoute(route);
+    $('gps-route-path').setAttribute('d',pathData(route.points));
+    const ends=$('gps-route-endpoints');
+    for(const [point,style] of [[route.points[0],'gps-origin'],[route.points.at(-1),'gps-destination-dot']]){
+      ends.append(svgNode('circle',{cx:point[0],cy:-point[1],class:style}));
+    }
+    updateMarker();
+    return true;
+  }
+  function speak(text) {
+    if(!voice||!text||closed||document.hidden)return;
+    const utterance=new SpeechSynthesisUtterance(text);
+    utterance.lang='zh-CN';utterance.rate=.95;
+    speechSynthesis.cancel();speechSynthesis.speak(utterance);
+  }
+  function navigate(position) {
+    const state=nav.update(position);
+    stepState=state;
+    setStatus(state.status);
+    const step=route.steps[state.stepIndex];
+    if(step&&['tracking','approaching'].includes(state.status))showTurn(step.kind==='arrive'?null:step);
+    else showTurn(null);
+    speak(state.announcement);
+  }
+  function updatePosition(position) {
+    if(!wanted||closed||document.hidden)return;
+    const valid=validateFix(position),next=valid.fix;
+    if(!next||next.timestamp>Date.now()+2000){nav?.resetConfirmation();setStatus('invalid');return;}
+    if(trusted&&next.timestamp<trusted.timestamp)return;
+    if(!valid.ok&&valid.status==='stale'){nav?.resetConfirmation();setStatus('stale');return;}
+    if(valid.ok&&trusted&&Date.now()-trusted.timestamp<10000&&isPositionJump(trusted,next)){
+      nav?.resetConfirmation();setStatus('jump');return;
+    }
+    rawPosition=position;fix=next;
+    if(!graph.contains(fix.point)){
+      trusted=null;nav?.resetConfirmation();marker.setAttribute('visibility','hidden');geoScene?.setPosition(null);
+      setStatus('outside');return;
+    }
+    if(valid.ok)trusted=fix;
+    marker.setAttribute('visibility','visible');
+    marker.setAttribute('transform',`translate(${fix.point[0]},${-fix.point[1]})`);
+    marker.querySelector('.gps-accuracy').setAttribute('r',Math.max(2,fix.accuracy));
+    marker.dataset.quality=valid.ok?'good':'weak';geoScene?.setPosition(fix,marker.dataset.quality);
+    if(!valid.ok){nav?.resetConfirmation();setStatus(valid.status);return;}
+    if(following)follow();
+    if(walking){
+      if(!route&&!buildRoute())return;
+      navigate(position);
+    }else{
+      if(destinationId&&(!route||Math.hypot(fix.point[0]-route.points[0][0],fix.point[1]-route.points[0][1])>12)){
+        if(!buildRoute())return;
+      }
+      setStatus('located');
+    }
+  }
+  function stopLocation() {
+    wanted=false;session?.stop();clearInterval(ticker);ticker=null;
+    fix=null;trusted=null;rawPosition=null;walking=false;setFollowing(false);
+    marker.setAttribute('visibility','hidden');geoScene?.setPosition(null);clearRoute();
+    if('speechSynthesis' in window)speechSynthesis.cancel();
+    setStatus('idle');
+  }
+  function startLocation(){
+    if(wanted||!data)return;
+    wanted=true;setFollowing(true);setStatus('requesting');
+    let provider;try{provider=navigator.geolocation;}catch{}
+    session=new LocationSession({geolocation:provider,onPosition:updatePosition,onError:error=>{
+      if(!wanted||closed)return;
+      nav?.resetConfirmation();
+      if(error.code===0||error.code===1){
+        const wasWalking=walking;
+        stopLocation();walking=wasWalking;
+        setStatus(error.code===1?'denied':'unsupported');
+      }else setStatus(error.code===3?'timeout':'unavailable');
+    }});
+    session.start();
+    if(wanted)ticker=setInterval(()=>{
+      if(!document.hidden&&fix&&Date.now()-fix.timestamp>10000&&status!=='stale'&&status!=='outside'){
+        nav?.resetConfirmation();setStatus('stale');
+      }
+    },1500);
+  }
+  function startWalk(){
+    walking=true;clearRoute();setFollowing(true);
+    if(!wanted){startLocation();return;}
+    if(rawPosition&&validateFix(rawPosition).ok&&graph.contains(fix.point)){
+      if(buildRoute())navigate(rawPosition);
+    }else setStatus(fix?status:'requesting');
+  }
+  function fitDestination(id) {
+    const target=data?.destinations[id];
+    if(!target)return;
+    const footprint=data.buildings.find(b=>b.id===target.osmWay);
+    fit(footprint?footprint.p.map(toMeters):[toMeters(target.geo)]);
+  }
+  function chooseDestination(id) {
+    if(!data?.destinations[id])return false;
+    destinationId=id;walking=false;clearRoute();geoScene?.choose(id);
+    if(rawPosition&&validateFix(rawPosition).ok&&graph.contains(fix.point)){
+      if(buildRoute()){setFollowing(false);fit(route.points);setStatus('located');}
+    }else{
+      setFollowing(false);fitDestination(id);
+      renderUI();
+    }
+    return true;
+  }
+  function renderDestinations() {
+    const query=$('gps-search').value.trim().toLowerCase().replace(/教学/g,'');
+    const results=$('gps-destinations');results.replaceChildren();
+    const matched=places.filter(p=>data.destinations[p.id]&&(!onlyFavorites||isFavorite(p.id))&&
+      [p.name,p.short,...p.tags].join(' ').toLowerCase().replace(/教学/g,'').includes(query))
+      .sort((a,b)=>Number(isFavorite(b.id))-Number(isFavorite(a.id))||(b.priority||0)-(a.priority||0));
+    for(const place of matched){
+      const button=document.createElement('button');button.className='picker-result';
+      const text=document.createElement('span'),name=document.createElement('strong'),zone=document.createElement('small');
+      name.textContent=place.name;zone.textContent=place.zone;text.append(name,zone);
+      const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');icon.textContent=isFavorite(place.id)?'★':'›';
+      button.append(text,icon);button.onclick=()=>{dialog.close();chooseDestination(place.id);$('gps-action').focus({preventScroll:true});};
+      results.append(button);
+    }
+    if(!matched.length){
+      const msg=document.createElement('p');msg.className='empty';msg.textContent=onlyFavorites?'没有匹配的收藏。':'此地点暂无导航坐标，可在资料导览中查找。';results.append(msg);
+    }
+  }
+  function openPicker(){
+    if(!data)return;
+    onlyFavorites=false;$('gps-favorites').setAttribute('aria-pressed','false');
+    $('gps-search').value='';renderDestinations();dialog.showModal();$('gps-search').focus();
+  }
+  $('gps-find').onclick=openPicker;
+  $('gps-choose').onclick=()=>{
+    if(walking&&!wanted){stopLocation();fitDestination(destinationId);return;}
+    if(walking&&['offroute','disconnected'].includes(status)){startWalk();return;}
+    if(!walking||!route){openPicker();return;}
+    showingRoute=!showingRoute;setFollowing(!showingRoute);if(showingRoute)fit(route.points);renderUI();
+  };
+  $('gps-action').onclick=()=>{
+    if(walking&&wanted){stopLocation();fitDestination(destinationId);}else startWalk();
+  };
+  $('gps-star').onclick=()=>{toggleFavorite(destinationId);};
+  $('gps-favorites').onclick=()=>{onlyFavorites=!onlyFavorites;$('gps-favorites').setAttribute('aria-pressed',String(onlyFavorites));renderDestinations();};
+  $('gps-search').oninput=renderDestinations;$('gps-picker-close').onclick=()=>dialog.close();
+  $('gps-options').onclick=()=>options.showModal();$('gps-options-close').onclick=()=>options.close();
+  $('gps-dimension').onclick=()=>setMode(viewMode==='3d'?'2d':'3d');
+  $('gps-follow').onclick=()=>{showingRoute=false;if(wanted)setFollowing(true);else startLocation();renderUI();};
+  $('gps-enable').onclick=()=>{options.close();if(wanted)stopLocation();else startLocation();};
+  $('gps-zoom-in').onclick=()=>{options.close();showingRoute=false;zoom(.7);renderUI();};
+  $('gps-zoom-out').onclick=()=>{options.close();showingRoute=false;zoom(1/.7);renderUI();};
+  $('gps-overview').onclick=()=>{options.close();if(data){showingRoute=false;setFollowing(false);fit(data.boundary.map(toMeters));renderUI();}};
+  $('gps-rotate').onclick=()=>{options.close();showingRoute=false;setFollowing(false);geoScene?.rotate();renderUI();};
+  $('gps-drag-mode').onclick=()=>{rotating=!rotating;geoScene?.setRotating(rotating);$('gps-drag-mode').setAttribute('aria-pressed',String(rotating));options.close();};
+  $('gps-voice').disabled=!('speechSynthesis' in window);
+  $('gps-voice').onclick=()=>{voice=!voice;$('gps-voice').textContent=voice?'语音提示开':'语音提示关';$('gps-voice').setAttribute('aria-pressed',String(voice));if(voice)speak('语音转弯提示已开启');else speechSynthesis.cancel();};
+  $('gps-close').onclick=()=>{
+    if(options.open)options.close();closed=true;stopLocation();geoScene?.deactivate();panel.hidden=true;host.classList.remove('gps-mode');onGuide();
+    document.getElementById('gps-open')?.focus({preventScroll:true});
+  };
+  document.addEventListener('visibilitychange',()=>{
+    if(closed||!wanted)return;
+    if(document.hidden){
+      session?.stop();nav?.resetConfirmation();setStatus('paused');if('speechSynthesis' in window)speechSynthesis.cancel();
+    }else{setStatus('requesting');session?.start();}
+  });
+  window.addEventListener('pagehide',stopLocation);
  const xy=e=>[e.clientX,e.clientY];
  map.addEventListener('pointerdown',e=>{if(!view)return;map.setPointerCapture(e.pointerId);pointers.set(e.pointerId,xy(e));setFollowing(false);drag={start:xy(e),view:{...view}};if(pointers.size===2){const [a,b]=[...pointers.values()];pinch={distance:Math.hypot(a[0]-b[0],a[1]-b[1]),view:{...view}};}});
- map.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId)||!view)return;pointers.set(e.pointerId,xy(e));if(pointers.size===2&&pinch){const [a,b]=[...pointers.values()],d=Math.max(1,Math.hypot(a[0]-b[0],a[1]-b[1])),w=Math.max(80,Math.min(2600,pinch.view.w*pinch.distance/d)),h=w*pinch.view.h/pinch.view.w;setView({x:pinch.view.x+(pinch.view.w-w)/2,y:pinch.view.y+(pinch.view.h-h)/2,w,h});}else if(drag){const box=panel.getBoundingClientRect();setView({...drag.view,x:drag.view.x-(e.clientX-drag.start[0])*drag.view.w/box.width,y:drag.view.y-(e.clientY-drag.start[1])*drag.view.h/box.height});}});
+ map.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId)||!view)return;pointers.set(e.pointerId,xy(e));if(pointers.size===2&&pinch){const [a,b]=[...pointers.values()],d=Math.max(1,Math.hypot(a[0]-b[0],a[1]-b[1])),w=Math.max(80,Math.min(2600,pinch.view.w*pinch.distance/d)),h=w*pinch.view.h/pinch.view.w;setView({x:pinch.view.x+(pinch.view.w-w)/2,y:pinch.view.y+(pinch.view.h-h)/2,w,h});}else if(drag){const box=atlas.getBoundingClientRect();setView({...drag.view,x:drag.view.x-(e.clientX-drag.start[0])*drag.view.w/box.width,y:drag.view.y-(e.clientY-drag.start[1])*drag.view.h/box.height});}});
  const release=e=>{pointers.delete(e.pointerId);pinch=null;drag=null;};map.addEventListener('pointerup',release);map.addEventListener('pointercancel',release);map.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?.8:1.25);},{passive:false});
- new ResizeObserver(()=>{if(!closed&&data){if(following&&fix)follow();else if(view){const box=panel.getBoundingClientRect();setView({...view,h:view.w*box.height/Math.max(1,box.width)});}}}).observe(panel);
- return {async open({focus=true,destinationId:initialDestination}={}){if(closed){closed=false;panel.hidden=false;host.classList.add('gps-mode');if(focus)$('gps-close').focus({preventScroll:true});setStatus('正在加载真实坐标3D校园…');try{await load();geoScene?.activate();if(!wanted)setStatus('idle');}catch{setStatus('地图加载失败，请返回后重试');}}if(initialDestination)chooseDestination(initialDestination);},chooseDestination,hasDestination:id=>!!data?.destinations[id],get isOpen(){return !closed;}};
+ new ResizeObserver(()=>{if(!closed&&data){if(showingRoute&&route)fit(route.points);else if(following&&fix)follow();else if(view){const box=atlas.getBoundingClientRect();setView({...view,h:view.w*box.height/Math.max(1,box.width)});}}}).observe(atlas);
+  return {
+    async open({focus=true,destinationId:initialDestination}={}) {
+      if(closed){
+        closed=false;panel.hidden=false;host.classList.add('gps-mode');setStatus('loading');
+        try {await load();if(closed)return;geoScene?.activate();geoScene?.choose(destinationId);setStatus('idle');}
+        catch {setStatus('error');$('gps-summary').textContent='请检查网络，再重新加载页面。';return;}
+        if(focus)$('gps-find').focus({preventScroll:true});
+      }
+      if(initialDestination)chooseDestination(initialDestination);
+    },
+    chooseDestination,refreshFavorite,hasDestination:id=>!!data?.destinations[id],get isOpen(){return !closed;}
+  };
 }

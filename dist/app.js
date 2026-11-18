@@ -5,7 +5,7 @@ import { roads, gates, buildingParts, nearRoad, segmentProjection } from './map-
 import { findReferenceRoute, canRoutePlace } from './routing.js';
 import { createFavorites, FAVORITES_KEY } from './favorites.js';
 import { hasObservedEntrance } from './entrances.js';
-import { initGpsUI } from './gps-ui.js?v=20261023-geo3d1';
+import { initGpsUI } from './gps-ui.js?v=20261118-walk';
 
 const $ = id => document.getElementById(id);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -22,7 +22,7 @@ const roadLabelNodes=new Map();
 const groups=new Map(), pickables=[], labelNodes=new Map(), occupied=[], waterWaves=[];
 const up=new THREE.Vector3(0,1,0), raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
 const sceneEl=$('scene'), stage=$('map-stage');
-const gpsUI=initGpsUI({host:stage,places,isFavorite:id=>favorites.has(id)});
+const gpsUI=initGpsUI({host:stage,places,isFavorite:id=>favorites.has(id),toggleFavorite,onGuide:openGuideScene});
 $('gps-open').onclick=()=>{setMobileMenu(false);if(tourIndex>=0)stopTour();if(controls){controls.autoRotate=false;syncRotateButton();}gpsUI.open({destinationId:selectedId});};
 
 const icons={
@@ -85,7 +85,7 @@ function updateFavoriteButtons(){
 }
 function toggleFavorite(id){
  const restoreFocus=document.activeElement?.dataset.favorite===id;
- const {added,persistent}=favorites.toggle(id);renderList();
+ const {added,persistent}=favorites.toggle(id);renderList();gpsUI.refreshFavorite();
  if(restoreFocus)document.querySelector(`[data-favorite="${id}"]`)?.focus({preventScroll:true});
  if($('route-dialog').open)renderPicker();
  showToast(persistent?(added?'已收藏：':'已取消收藏：')+byId.get(id).name:'收藏已更新，但浏览器未允许保存；刷新后可能丢失。');
@@ -223,7 +223,7 @@ for(const role of ['start','end'])$('picker-'+role).onclick=()=>{pickerRole=role
 $('picker-search').oninput=renderPicker;$('picker-all').onclick=()=>{pickerFavorites=false;renderPicker();};$('picker-favorites').onclick=()=>{pickerFavorites=true;renderPicker();};
 $('picker-swap').onclick=()=>{[pickerStart,pickerEnd]=[pickerEnd,pickerStart];renderPicker();};
 $('picker-submit').onclick=()=>{if(!pickerStart||!pickerEnd||pickerStart===pickerEnd||!sceneReady)return;routeStart=pickerStart;const destination=byId.get(pickerEnd);$('route-dialog').close();selectPlace(destination.id,{move:false});showRoute(destination);};
-window.addEventListener('storage',e=>{if(e.key===FAVORITES_KEY||e.key===null){favorites.reload();renderList();if($('route-dialog').open)renderPicker();}});
+window.addEventListener('storage',e=>{if(e.key===FAVORITES_KEY||e.key===null){favorites.reload();renderList();gpsUI.refreshFavorite();if($('route-dialog').open)renderPicker();}});
 renderFilters();renderList();
 
 function scheduleTour(){clearTimeout(tourTimer);if(tourIndex>=0&&!tourPaused&&!document.hidden)tourTimer=setTimeout(()=>{if(tourIndex<tour.length-1)goTour(tourIndex+1);else{stopTour();showToast('导览结束，开始自由探索吧。');}},8500);}
@@ -235,7 +235,7 @@ function goTour(index){
   selectPlace(id,{fromTour:true});scheduleTour();
 }
 function stopTour(reset=false){clearTimeout(tourTimer);tourIndex=-1;$('tour-panel').hidden=true;stage.classList.remove('touring');if(reset)resetView();}
-$('start-tour').onclick=()=>{if(!sceneReady){showToast('三维画面尚未就绪，可先查看地点目录。');return;}activeCategory='all';searchQuery='';favoritesOnly=false;$('search').value='';renderFilters();renderList();tourPaused=reducedMotion;goTour(0);};
+$('start-tour').onclick=()=>{if(gpsUI.isOpen)$('gps-close').click();if(!sceneReady){showToast('三维画面尚未就绪，可先查看地点目录。');return;}activeCategory='all';searchQuery='';favoritesOnly=false;$('search').value='';renderFilters();renderList();tourPaused=reducedMotion;goTour(0);};
 $('tour-prev').onclick=()=>goTour(tourIndex-1);$('tour-next').onclick=()=>{if(tourIndex===tour.length-1){stopTour(true);showToast('导览结束，开始自由探索吧。');}else goTour(tourIndex+1);};
 $('tour-pause').onclick=()=>{tourPaused=!tourPaused;$('tour-pause').textContent=tourPaused?'继续':'暂停';$('tour-pause').setAttribute('aria-pressed',String(tourPaused));scheduleTour();};
 $('tour-close').onclick=()=>stopTour();
@@ -500,7 +500,12 @@ function frame(now){
  if(!reducedMotion){waterWaves.forEach(l=>l.material.opacity=.22+Math.sin(now*.0006+l.userData.phase)*.1);if(selectionBeacon.visible)selectionBeacon.rotation.y=now*.0008;selectionRing.material.opacity=.65+Math.sin(now*.002)*.18;}
  renderer.render(scene,camera);if(frameCount%3===0)updateLabels();
 }
-try{init();}catch(err){console.error('Campus scene could not initialize:',err);$('loading').hidden=true;$('error-panel').hidden=false;}
+let guideStarted=false;
+function openGuideScene(){
+ if(guideStarted)return;
+ guideStarted=true;
+ try{init();}catch(err){console.error('Campus scene could not initialize:',err);$('loading').hidden=true;$('error-panel').hidden=false;}
+}
 
 // Start with geographic 3D; phone location is requested only by its own button.
 gpsUI.open({focus:false});

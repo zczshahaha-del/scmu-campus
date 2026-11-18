@@ -66,7 +66,7 @@ export function createGeoScene({host,data,places,onInteraction,onDestination,onU
  const unit=()=>((camera.right-camera.left)/camera.zoom)/width;
  function cameraOffset(){return mode==='2d'?new THREE.Vector3(0,1800,.001):new THREE.Vector3(Math.sin(yaw)*1100,1250,Math.cos(yaw)*1100);}
  function orient(){camera.position.copy(controls.target.clone().add(cameraOffset()));controls.update();}
- function safeCenter(){const mobile=width<=760;return {x:mobile?width/2:Math.max(width/2-125,120),y:190+Math.max(20,(height-190-(mobile?275:110))*.48)};}
+ function safeCenter(){return {x:(width-48)/2,y:height*.54+10};}
  function placeCenter(point){
   const center=new THREE.Vector3(...groundPoint(point));controls.target.copy(center);orient();camera.updateMatrixWorld();
   const p=safeCenter(),ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(p.x/width*2-1,1-p.y/height*2),camera);
@@ -78,7 +78,7 @@ export function createGeoScene({host,data,places,onInteraction,onDestination,onU
   followPoint=null;if(!points.length)return;const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),center=[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2];
   controls.target.set(...groundPoint(center));orient();camera.updateMatrixWorld();
   const projected=points.map(p=>new THREE.Vector3(...groundPoint(p)).project(camera)),px=projected.map(p=>p.x),py=projected.map(p=>p.y);
-  const mobile=width<=760,availableW=Math.max(160,width-(mobile?50:390)),availableH=Math.max(150,height-(mobile?420:250));
+  const availableW=Math.max(80,width-108),availableH=Math.max(75,height-150);
   const current=(camera.right-camera.left)/camera.zoom,scale=Math.max((Math.max(...px)-Math.min(...px))*width/2/availableW,(Math.max(...py)-Math.min(...py))*height/2/availableH,.06);
   setWidth(current*scale*1.18);placeCenter(center);render();
  }
@@ -88,7 +88,7 @@ export function createGeoScene({host,data,places,onInteraction,onDestination,onU
   if(nearest&&nearest.distance>3&&nearest.distance<=65){connector.geometry.dispose();connector.geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...groundPoint(position.point,1.1)),new THREE.Vector3(...groundPoint(nearest.point,1.1))]);connector.computeLineDistances();connector.visible=true;}
  }
  function setPosition(fix,quality='good'){
-  position=fix;marker.visible=!!fix;me.hidden=!fix;if(!fix){connector.visible=false;return;}
+  position=fix;marker.visible=!!fix;me.hidden=!fix;if(!fix){connector.visible=false;render();return;}
   marker.position.set(...groundPoint(fix.point));accuracy.scale.setScalar(Math.max(2,fix.accuracy));ring.scale.setScalar(Math.max(2,fix.accuracy));dot.material.color.set(quality==='weak'?'#f6ba5b':'#ffffff');marker.userData.quality=quality;dot.material.opacity=quality==='stale'?.4:1;
   const item=labelItems.find(l=>l.el===me);item.point=groundPoint(fix.point,2);updateConnector();render();
  }
@@ -105,18 +105,24 @@ export function createGeoScene({host,data,places,onInteraction,onDestination,onU
   updateConnector();render();
  }
  function setTurn(step){turnLabel.hidden=!step;if(step){turnLabel.textContent=step.symbol+' 路口';labelItems.find(l=>l.el===turnLabel).point=groundPoint(step.point,2);}render();}
- function choose(id){selected=id;for(const mesh of meshes)mesh.material.color.set(mesh.userData.placeId===id?'#e4ac63':mesh.userData.baseColor);render();}
+ function choose(id){selected=id;for(const mesh of meshes)mesh.material.color.set(mesh.userData.placeId===id?'#87b68d':mesh.userData.baseColor);render();}
+ let renderPending=false;
  function render(){
-  if(!active||document.hidden)return;const u=unit();dot.scale.set(20*u,20*u,1);
+  if(!active||renderPending||document.hidden)return;
+  renderPending=true;
+  requestAnimationFrame(()=>{renderPending=false;if(active&&!document.hidden)paint();});
+ }
+ function paint(){
+  const u=unit();dot.scale.set(20*u,20*u,1);
   for(const {mesh,pixels,round,joint}of routeWidths){if(round)mesh.scale.set(joint?Math.max(2.5,pixels*u):pixels*u,1,joint?Math.max(2.5,pixels*u):pixels*u);else mesh.scale.x=Math.max(2.5,pixels*u);}
-  renderer.render(scene,camera);const occupied=[],reserved=[...host.parentElement.querySelectorAll('.gps-heading,.gps-status,.gps-trip,.gps-controls,.gps-map-tools,.gps-view-switch')].filter(el=>!el.hidden).map(el=>{const a=el.getBoundingClientRect(),h=host.getBoundingClientRect();return {l:a.left-h.left,r:a.right-h.left,t:a.top-h.top,b:a.bottom-h.top};});
-  const priority={me:5,turn:4,end:3,building:2,road:0};
+  renderer.render(scene,camera);const occupied=[],reserved=[...host.parentElement.querySelectorAll('.walk-top,.walk-tools,.walk-credit')].filter(el=>!el.hidden).map(el=>{const a=el.getBoundingClientRect(),h=host.getBoundingClientRect();return {l:a.left-h.left,r:a.right-h.left,t:a.top-h.top,b:a.bottom-h.top};});
+  const priority={me:5,turn:4,end:3,building:2,road:0},visibleRoads=new Set();
   for(const l of [...labelItems].sort((a,b)=>Number(b.placeId===selected)-Number(a.placeId===selected)||priority[b.kind]-priority[a.kind])){
-   if(l.el.hidden){l.el.style.display='none';continue;}const p=new THREE.Vector3(...l.point);if(mode==='2d'&&l.kind==='building')p.y=.8;p.project(camera);const x=(p.x*.5+.5)*width,y=(-p.y*.5+.5)*height+(l.kind==='turn'?54:0);
+   if(l.el.hidden){l.el.style.display='none';continue;}const p=new THREE.Vector3(...l.point);if(mode==='2d'&&l.kind==='building')p.y=.8;p.project(camera);const x=(p.x*.5+.5)*width,y=(-p.y*.5+.5)*height+(l.kind==='turn'?30:0);
    const w=l.el.textContent.length*(l.kind==='road'?10:12)+20,h=l.kind==='road'?20:29,r={l:x-w/2,r:x+w/2,t:y-h,b:y};
    const collides=occupied.some(b=>r.l<b.r&&r.r>b.l&&r.t<b.b&&r.b>b.t),covered=reserved.some(b=>r.l<b.r&&r.r>b.l&&r.t<b.b&&r.b>b.t);
-   const show=p.z>-1&&p.z<1&&r.l>3&&r.r<width-3&&r.t>3&&r.b<height-8&&!covered&&(!collides||l.kind==='me'||l.kind==='turn');
-   l.el.style.display=show?'block':'none';l.el.classList.toggle('selected',l.placeId===selected);if(show){l.el.style.transform=`translate(${x}px,${y-12}px) translate(-50%,-100%)`;occupied.push(r);}
+   const show=!(l.kind==='road'&&visibleRoads.has(l.el.textContent))&&p.z>-1&&p.z<1&&r.l>3&&r.r<width-3&&r.t>3&&r.b<height-8&&!covered&&(!collides||l.kind==='me'||l.kind==='turn');
+   l.el.style.display=show?'block':'none';l.el.classList.toggle('selected',l.placeId===selected);if(show){if(l.kind==='road')visibleRoads.add(l.el.textContent);l.el.style.transform=`translate(${x}px,${y-12}px) translate(-50%,-100%)`;occupied.push(r);}
   }
  }
  function resize(){const r=host.getBoundingClientRect();if(!r.width||!r.height)return;const previous=(camera.right-camera.left)/camera.zoom;width=r.width;height=r.height;camera.left=-width/2;camera.right=width/2;camera.top=height/2;camera.bottom=-height/2;controls.minZoom=width/3300;controls.maxZoom=width/45;setWidth(previous);renderer.setSize(width,height);if(followPoint)placeCenter(followPoint);render();}
@@ -135,7 +141,7 @@ export function createGeoScene({host,data,places,onInteraction,onDestination,onU
  function loop(now){if(!active)return;frame=requestAnimationFrame(loop);if(now-last<32||document.hidden)return;last=now;controls.update();}
  resize();orient();
  return {
-  fit,choose,setRoute,setPosition,setTurn,refresh:()=>requestAnimationFrame(render),
+  fit,choose,setRoute,setPosition,setTurn,refresh:render,
   activate(){if(active)return;active=true;resize();frame=requestAnimationFrame(loop);render();},
   deactivate(){active=false;cancelAnimationFrame(frame);},
   follow(point){followPoint=point;if(mode==='3d'){const offset=camera.position.clone().sub(controls.target);yaw=Math.atan2(offset.x,offset.z);}setWidth(Math.min(320,Math.max(190,(camera.right-camera.left)/camera.zoom)));placeCenter(point);render();},
